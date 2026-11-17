@@ -6,6 +6,7 @@ namespace msovideo_srgb
     {
         public ToneCurve[] DeGamma { get; set; }
         public ToneCurve[] ReGamma { get; set; }
+        public ToneCurve[] Vcgt { get; set; }
 
         public Matrix MatrixXYZToXYZ { get; set; }
         public Matrix MatrixRGBToRGB { get; set; }
@@ -83,7 +84,12 @@ namespace msovideo_srgb
             NativeColorSpacePCS = Colorimetry.XYZToPCSXYZ(profile.matrixXYZ, profile.whitePoint);
             NativeColorSpace = new Colorimetry.ColorSpace(Colorimetry.PCSXYZToXYZ(NativeColorSpacePCS, Colorimetry.XYToXYZ(Colorimetry.D65)));
             NativeWhite = profile.whitePoint;
-            
+
+            // Always retain the profile's VCGT curves. They are needed to build an
+            // output VCGT for applicators whose gamma path is WCS (Intel Gen9.5),
+            // independent of whether the input profile's VCGT is used in calibration.
+            Vcgt = profile.vcgt;
+
             RGBGains = Matrix.One3x1();
             if (targetWhitePoint.Equals(Colorimetry.NativeWhite))
             {

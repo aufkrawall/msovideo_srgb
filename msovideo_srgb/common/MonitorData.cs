@@ -14,6 +14,7 @@ namespace msovideo_srgb
             MHC2CalibrationApplicator.Init,
             NVAPICalibrationApplicator.Init,
             ADLCalibrationApplicator.Init,
+            IntelCalibrationApplicator.Init,
         };
 
         public event PropertyChangedEventHandler PropertyChanged;
@@ -101,10 +102,20 @@ namespace msovideo_srgb
                 }
 
                 reportSettings.IncludeMHC2 = ActiveApplicator.ProfileIncludeMHC2;
+                // For VCGT-based applicators (Intel), gamma must be delivered via the
+                // profile tag whenever it is being calibrated — either explicitly to a
+                // target (CalibrateGamma) or from the input profile's own VCGT (UseVcgt).
+                // The "Apply gamma calibration from VCGT" checkbox is hidden when a
+                // target is selected, so gating only on UseVcgt would drop gamma.
+                reportSettings.IncludeVcgt = ActiveApplicator.ProfileIncludeVcgt
+                    && (UseVcgt || CalibrateGamma);
                 reportSettings.CurvesResolution = ActiveApplicator.SupportCurveResolution ? CurveResolution : 256;
                 reportSettings.ReportWhiteD65 = ReportWhiteD65 || AcmActive;
                 reportSettings.ReportColorSpaceSRGB = ReportColorSpaceSRGB && !AcmActive;
-                reportSettings.ReportGammaSRGB = ReportGammaSRGB && !AcmActive;
+                // With VCGT, the reported TRC plus the composed vcgt IS the applied
+                // gamma, so it must report the selected target curve, not plain sRGB.
+                reportSettings.ReportGammaSRGB = ReportGammaSRGB && !AcmActive
+                    && !reportSettings.IncludeVcgt;
 
                 if (ExcludeHdrMetadata)
                 {

@@ -5,6 +5,7 @@
         public ReportSettings(
             uint curvesResolution = 256,
             bool includeMHC2 = false,
+            bool includeVcgt = false,
             bool includeCalibration = false,
             bool optimizeMatrix = false,
             bool optimizeMatrixAcmMode = false,
@@ -18,6 +19,7 @@
         {
             CurvesResolution = curvesResolution;
             IncludeMHC2 = includeMHC2;
+            IncludeVcgt = includeVcgt;
             IncludeCalibration = includeCalibration;
             OptimizeMatrix = optimizeMatrix;
             OptimizeMatrixAcmMode = optimizeMatrixAcmMode;
@@ -34,6 +36,7 @@
         public uint ProductCodeId { get; set; }
         public uint CurvesResolution { get; set; }
         public bool IncludeMHC2 { get; set; }
+        public bool IncludeVcgt { get; set; }
         public bool IncludeCalibration { get; set; }
         public bool OptimizeMatrix { get; set; }
         public bool OptimizeMatrixAcmMode { get; set; }

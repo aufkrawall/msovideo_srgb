@@ -85,6 +85,8 @@
     </ApplicationDefinition>
     <Compile Include="applicators\ADLCalibrationApplicator.cs" />
     <Compile Include="applicators\NVAPICalibrationApplicator.cs" />
+    <Compile Include="applicators\IntelCalibrationApplicator.cs" />
+    <Compile Include="tools\intel\IntelDisplayColorManager.cs" />
     <Compile Include="colorimetry\ParametricToneCurve.cs" />
     <Compile Include="colorimetry\ScaledToneCurve.cs" />
     <Compile Include="colorimetry\ST2084.cs" />

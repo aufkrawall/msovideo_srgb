@@ -185,6 +185,33 @@ namespace msovideo_srgb
 
             profileGenerator.AddTag("lumi", ICCProfileGenerator.MakeLuminanceTag(maxFullFrameLuminance));
 
+            if (reportSettings.IncludeVcgt && calibration.Vcgt != null)
+            {
+                // The profile's reported TRC is what Windows WCS expects the display to
+                // follow. The original vcgt makes the panel respond as sRGB, so to reach a
+                // different target T we compose: Vnew(x) = Vorig(srgb^-1(T(x))).
+                // Windows then loads Vnew into the driver's gamma LUT, applying T.
+                var srgb = new SrgbEOTF();
+                var reported = new ToneCurve[3];
+                var composed = new ToneCurve[3];
+                for (int j = 0; j < 3; j++)
+                {
+                    int ch = j;
+                    if (reportSettings.CurveOverride != null)
+                        reported[j] = reportSettings.CurveOverride;
+                    else if (reportSettings.ReportGammaSRGB)
+                        reported[j] = srgb;
+                    else
+                        reported[j] = calibration.FinalGamma[ch];
+
+                    ToneCurve target = reported[j];
+                    composed[j] = new ScaledToneCurve(isAbsolute: true, sampleAt: x =>
+                        calibration.Vcgt[ch].SampleAt(srgb.SampleInverseAt(target.SampleAt(x))));
+                }
+                profileGenerator.AddTag("vcgt",
+                    ICCProfileGenerator.MakeVcgtTag(composed, reportSettings.CurvesResolution));
+            }
+
             if (reportSettings.IncludeMHC2)
             {
                 AddMHC2(profileGenerator, calibration, reportSettings);

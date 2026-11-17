@@ -26,6 +26,7 @@ namespace msovideo_srgb
         public virtual bool HandleProfile => false;
         public virtual bool ProfileOptional => true;
         public virtual bool ProfileIncludeMHC2 => false;
+        public virtual bool ProfileIncludeVcgt => false;
 
         public virtual bool SupportDithering => false;
         public virtual bool RequiresDitheringRestore => false;

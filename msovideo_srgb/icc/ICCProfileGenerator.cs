@@ -197,6 +197,35 @@ namespace msovideo_srgb
             return data;
         }
 
+        /// <summary>
+        /// Builds a vcgt tag (type 0, 16-bit entries) from per-channel tone curves.
+        /// Windows WCS loads this into the driver's Video Card Gamma Table, which
+        /// is the one LUT path that reaches the panel on Intel Gen9.5.
+        /// </summary>
+        public static byte[] MakeVcgtTag(ToneCurve[] curves, uint resolution)
+        {
+            int header = 18;
+            byte[] data = new byte[header + (int)resolution * 2 * 3];
+
+            WriteAscii(data, 0, "vcgt");
+            WriteUInt32BE(data, 4, 0); // reserved
+            WriteUInt32BE(data, 8, 0); // vcgt type 0
+            WriteUInt16BE(data, 12, 3); // channel count
+            WriteUInt16BE(data, 14, (ushort)resolution);
+            WriteUInt16BE(data, 16, 2); // 16-bit entries
+
+            for (int j = 0; j < 3; j++)
+            {
+                for (int i = 0; i < resolution; i++)
+                {
+                    double value = curves[j].SampleAt(i / (resolution - 1.0));
+                    ushort entry = (ushort)Math.Round(Math.Max(0, Math.Min(1, value)) * 65535.0);
+                    WriteUInt16BE(data, header + (j * (int)resolution + i) * 2, entry);
+                }
+            }
+            return data;
+        }
+
         public static byte[] MakeCurveTag(Func<double, double> sampleAt, uint resolution)
         {
             double[] curve = new double[resolution];
