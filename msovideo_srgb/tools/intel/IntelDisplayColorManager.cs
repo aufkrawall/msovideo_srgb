@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace msovideo_srgb
@@ -7,9 +9,28 @@ namespace msovideo_srgb
     /// Colour control through the Intel display driver escape interface (D3DKMTEscape).
     /// Neither admin rights nor an Intel background service are required. Tested on an
     /// UHD 600 (Gen9.5, DEV_3185) with driver 31.0.101.2140.
+    ///
+    /// Only the pipe CSC is driven here. The post-CSC gamma LUT is owned by Windows
+    /// (gamma ramp / profile vcgt); the driver's own gamma escapes either have no
+    /// visible effect or are persisted to the registry, so they are never touched.
     /// </summary>
     public static class IntelDisplayColorManager
     {
+        /// <summary>
+        /// Signal domain the pipe CSC operates on. Linear means the driver linearises
+        /// before the CSC and re-encodes after it; Encoded means the CSC sees the
+        /// gamma-encoded framebuffer values (no degamma stage in use).
+        /// </summary>
+        public enum CscDomain { Linear, Encoded }
+
+        /// <summary>
+        /// Measured on UHD 600 / driver 31.0.101.2140 (visual match test):
+        /// with diag(k) the CSC output equals code value k*255 (k=0.5 -> 128, k=0.25 -> 64),
+        /// not the linear-light prediction (188 / 137). The escape-driven CSC therefore runs
+        /// on gamma-encoded values and the matrix is fitted accordingly.
+        /// </summary>
+        public static CscDomain Domain = CscDomain.Encoded;
+
         // Escape header
         private const uint GfxEscapeDisplayControl = 1; // major escape code
         private const ushort EscapeVersion = 2;
@@ -17,8 +38,6 @@ namespace msovideo_srgb
 
         // Minor escape code
         private const uint ComEscGetSetCscCoefficients = 18;
-        private const uint ComEscSetGamma = 23;
-        private const uint ComEscGetLastAppliedGamma = 24;
 
         // CSC operation
         private const uint CscGet = 1;
@@ -31,17 +50,7 @@ namespace msovideo_srgb
         private const uint CscModeNotActive = 0;
         private const uint CscModeRgbRgb = 2;
 
-        // LUT type
-        private const uint LutTypeRelative = 0;
-        private const uint LutTypeAbsolute = 1;
-
         private const int CscPayloadSize = 256;
-        private const int GammaPayloadSize = 6154;
-        private const int LutEntries = 1024;
-
-        // The driver clamps coefficients to this range.
-        private const float CscMin = -4.0f;
-        private const float CscMax = 3.9921875f;
 
         #region Native interop
 
@@ -68,6 +77,7 @@ namespace msovideo_srgb
             public string DeviceName;
             public uint hAdapter;
             public Luid AdapterLuid;
+            public uint VidPnSourceId; // written by the kernel; must be present or it overruns the buffer
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -102,21 +112,6 @@ namespace msovideo_srgb
 
         #endregion
 
-        #region Saved state
-
-        public class SavedState
-        {
-            public float[] CscMatrix;
-            public uint CscMode;
-            public ushort[] GammaRed;
-            public ushort[] GammaGreen;
-            public ushort[] GammaBlue;
-            public ushort GammaValidEntries;
-            public uint GammaType;
-        }
-
-        #endregion
-
         #region Detection
 
         public static bool IsIntelDisplay(Display display)
@@ -132,17 +127,19 @@ namespace msovideo_srgb
         public static bool Probe(Display display)
         {
             uint hAdapter = OpenAdapter(display);
-            if (hAdapter == 0) return false;
+            if (hAdapter == 0)
+            {
+                Logger.Info($"Intel probe {display.SourceDeviceName}: cannot open adapter");
+                return false;
+            }
 
             try
             {
-                byte[] csc = new byte[CscPayloadSize];
-                BitConverter.GetBytes(CscGet).CopyTo(csc, 0);
-                BitConverter.GetBytes((int)display.TargetId).CopyTo(csc, 4);
-                BitConverter.GetBytes(CscHueAndSaturation).CopyTo(csc, 8);
-
-                int status = RawEscape(hAdapter, ComEscGetSetCscCoefficients, csc);
-                return status == 0 && csc[12] != 0; // bCSCFeatureSupport
+                byte[] csc = ReadCsc(hAdapter, display.TargetId, out int status);
+                bool supported = status == 0 && csc[12] != 0; // bCSCFeatureSupport
+                Logger.Info($"Intel probe {display.SourceDeviceName} target={display.TargetId} status=0x{status:X8} " +
+                    $"cscSupported={csc[12]} mode={BitConverter.ToUInt32(csc, 50)}");
+                return supported;
             }
             finally
             {
@@ -161,8 +158,8 @@ namespace msovideo_srgb
 
             try
             {
-                byte[] csc = ReadCsc(hAdapter, display.TargetId);
-                return csc != null && BitConverter.ToUInt32(csc, 50) == CscModeRgbRgb;
+                byte[] csc = ReadCsc(hAdapter, display.TargetId, out int status);
+                return status == 0 && BitConverter.ToUInt32(csc, 50) == CscModeRgbRgb;
             }
             finally
             {
@@ -170,112 +167,28 @@ namespace msovideo_srgb
             }
         }
 
-        public static SavedState Capture(Display display)
+        public static void Apply(Display display, Calibration calibration)
         {
-            uint hAdapter = OpenAdapter(display);
-            if (hAdapter == 0) return null;
+            Matrix matrix = calibration.MatrixRGBToRGB ?? Matrix.Identity();
 
-            try
+            // Whitepoint, luminance and tone curve are delivered by the profile's vcgt
+            // (post-CSC LUT); the CSC carries only the colour-space conversion.
+            if (Domain == CscDomain.Encoded)
             {
-                var state = new SavedState();
-
-                byte[] csc = ReadCsc(hAdapter, display.TargetId);
-                if (csc != null)
-                {
-                    state.CscMatrix = new float[9];
-                    for (int i = 0; i < 9; i++)
-                        state.CscMatrix[i] = BitConverter.ToSingle(csc, 14 + i * 4);
-                    state.CscMode = BitConverter.ToUInt32(csc, 50);
-                }
-
-                byte[] gamma = new byte[GammaPayloadSize];
-                BitConverter.GetBytes((int)display.TargetId).CopyTo(gamma, 0);
-                BitConverter.GetBytes(LutTypeRelative).CopyTo(gamma, 6150);
-                if (RawEscape(hAdapter, ComEscGetLastAppliedGamma, gamma) == 0)
-                {
-                    state.GammaRed = ReadGammaChannel(gamma, 0);
-                    state.GammaGreen = ReadGammaChannel(gamma, 2048);
-                    state.GammaBlue = ReadGammaChannel(gamma, 4096);
-                    state.GammaValidEntries = BitConverter.ToUInt16(gamma, 6148);
-                    state.GammaType = BitConverter.ToUInt32(gamma, 6150);
-                }
-
-                return state;
+                matrix = FitForEncodedInput(matrix, calibration);
             }
-            finally
-            {
-                CloseAdapter(hAdapter);
-            }
-        }
 
-        public static void Restore(Display display, SavedState state)
-        {
-            if (state == null) return;
+            float[] coefficients = Quantize(matrix);
 
-            uint hAdapter = OpenAdapter(display);
-            if (hAdapter == 0) return;
-
-            try
-            {
-                if (state.CscMatrix != null)
-                {
-                    SetCsc(hAdapter, display.TargetId, state.CscMatrix, state.CscMode);
-                }
-                else
-                {
-                    ClearCsc(hAdapter, display.TargetId);
-                }
-
-                ClearAbsoluteGamma(hAdapter, display.TargetId);
-
-                if (state.GammaRed != null && state.GammaValidEntries > 0)
-                {
-                    SetGamma(hAdapter, display.TargetId, state.GammaRed, state.GammaGreen,
-                        state.GammaBlue, state.GammaValidEntries, state.GammaType);
-                }
-                else
-                {
-                    ClearGamma(hAdapter, display.TargetId);
-                }
-            }
-            finally
-            {
-                CloseAdapter(hAdapter);
-            }
-        }
-
-        public static void Apply(Display display, Calibration calibration, bool optimizeMatrix)
-        {
             uint hAdapter = OpenAdapter(display);
             if (hAdapter == 0)
                 throw new ExternalAPIException("IntelDisplayColorManager", -1);
 
             try
             {
-                // The Intel Gen9.5 driver honours the 3x3 CSC escape (verified visually)
-                // but IGNORES the gamma LUT escapes (verified: no panel effect). Therefore
-                // all achievable correction is folded into the matrix. When requested,
-                // OptimizeMatrix approximates the tone response in the matrix as well.
-                Matrix matrix = calibration.MatrixRGBToRGB ?? Matrix.Identity();
-
-                // Whitepoint/gamma are delivered by the profile's VCGT via WCS
-                // (Windows loads it into the driver's gamma LUT). The CSC matrix here
-                // carries only the primaries/colour-space correction, so the two do
-                // not double-correct.
-
-                if (optimizeMatrix && calibration.FinalGamma != null)
-                {
-                    Matrix optimization = OptimizeMatrix(matrix,
-                        (i, x) => new ScaledToneCurve(calibration.FinalGamma[i]).SampleAt(x));
-                    matrix = matrix * optimization;
-                }
-
-                float[] coefficients = new float[9];
-                for (int i = 0; i < 3; i++)
-                    for (int j = 0; j < 3; j++)
-                        coefficients[i * 3 + j] = (float)matrix[i, j];
-
                 int status = SetCsc(hAdapter, display.TargetId, coefficients, CscModeRgbRgb);
+                Logger.Info($"Intel CSC apply {display.SourceDeviceName} target={display.TargetId} domain={Domain} status=0x{status:X8} " +
+                    $"m=[{string.Join(", ", coefficients.Select(c => c.ToString("0.######")))}]");
                 if (status != 0)
                     throw new ExternalAPIException("Intel CSC escape", status);
             }
@@ -285,38 +198,6 @@ namespace msovideo_srgb
             }
         }
 
-        /// <summary>
-        /// Iteratively approximates a nonlinear tone response into a 3x3 matrix,
-        /// so the correction survives on hardware that only exposes a CSC.
-        /// Adapted from ADLDisplayColorManager.OptimizeMatrix.
-        /// </summary>
-        private static Matrix OptimizeMatrix(Matrix matrix, Func<int, double, double> sampleAt)
-        {
-            ToneCurve srgb = new SrgbEOTF();
-            Matrix white = Colorimetry.XYToXYZ(Colorimetry.D65);
-            Matrix white3x3 = Matrix.FromDiagonal(white);
-
-            Matrix target = matrix.Map(x => x > 0 ? (x < 1 ? x : 1) : 0);
-            target = Matrix.FromDiagonal(target * white).Inverse() * white3x3 * target;
-
-            Matrix finalOptimization = Matrix.Identity();
-            for (int iteration = 0; iteration < 10000; iteration++)
-            {
-                Matrix result = matrix * finalOptimization;
-                result = result.Map(x => x > 0 ? (x < 1 ? x : 1) : 0);
-                result = result.Map((r, c, x) => sampleAt(r, srgb.SampleInverseAt(x)));
-                result = Matrix.FromDiagonal(result * white).Inverse() * white3x3 * result;
-
-                Matrix optimization = result.Inverse() * target;
-                if (Matrix.Identity().DifferenceMax(optimization) < 1E-10)
-                    break;
-
-                optimization = 0.9 * Matrix.Identity() + 0.1 * optimization;
-                finalOptimization = optimization * finalOptimization;
-            }
-            return finalOptimization;
-        }
-
         public static void Clear(Display display)
         {
             uint hAdapter = OpenAdapter(display);
@@ -324,8 +205,8 @@ namespace msovideo_srgb
 
             try
             {
-                ClearCsc(hAdapter, display.TargetId);
-                ClearGamma(hAdapter, display.TargetId);
+                int status = SetCsc(hAdapter, display.TargetId, new float[] { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, CscModeNotActive);
+                Logger.Info($"Intel CSC clear {display.SourceDeviceName} status=0x{status:X8}");
             }
             finally
             {
@@ -335,21 +216,279 @@ namespace msovideo_srgb
 
         #endregion
 
-        #region Escape helpers
+        #region Coefficient encoding
 
-        private static ushort ToLutValue(double value)
+        /// <summary>
+        /// The pipe CSC stores each coefficient as sign + 9-bit mantissa whose step depends
+        /// on the magnitude (2^-12 below 0.125 ... 2^-7 up to 3.9921875). Coefficients are
+        /// pre-rounded to exactly representable values so the driver's own rounding cannot shift
+        /// them, and each row is nudged (via its finest-step coefficient) so its sum - and with
+        /// it the grey axis - stays as close as possible to the unquantised matrix.
+        /// </summary>
+        public static float[] Quantize(Matrix matrix)
         {
-            if (double.IsNaN(value)) value = 0;
-            return (ushort)Math.Round(Math.Max(0.0, Math.Min(1.0, value)) * ushort.MaxValue);
+            float[] result = new float[9];
+            for (int r = 0; r < 3; r++)
+            {
+                double target = matrix[r, 0] + matrix[r, 1] + matrix[r, 2];
+                double[] q = new double[3];
+                for (int c = 0; c < 3; c++) q[c] = QuantizeCoefficient(matrix[r, c]);
+
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    double error = target - (q[0] + q[1] + q[2]);
+                    if (Math.Abs(error) < 1e-9) break;
+                    int finest = Enumerable.Range(0, 3).OrderBy(c => Math.Abs(q[c])).First();
+                    q[finest] = QuantizeCoefficient(q[finest] + error);
+                }
+
+                for (int c = 0; c < 3; c++) result[r * 3 + c] = (float)q[c];
+            }
+            return result;
         }
 
-        private static byte[] ReadCsc(uint hAdapter, uint displayId)
+        private static readonly double[] RangeLimits = { 0.125, 0.25, 0.5, 1, 2, 4 };
+
+        public static double QuantizeCoefficient(double value)
+        {
+            double magnitude = Math.Abs(value);
+            for (int i = 0; i < RangeLimits.Length; i++)
+            {
+                bool last = i == RangeLimits.Length - 1;
+                if (magnitude >= RangeLimits[i] && !last) continue;
+                double step = Math.Pow(2, -12 + i);
+                double mantissa = Math.Round(magnitude / step);
+                if (mantissa > 511 && !last) continue; // rounds up into the next range
+                return Math.Sign(value) * Math.Min(511, mantissa) * step;
+            }
+            return Math.Sign(value) * 511 / 128.0;
+        }
+
+        #endregion
+
+        #region Encoded-domain fit
+
+        /// <summary>
+        /// When the CSC sees gamma-encoded values, a linear-light matrix is only exact on the
+        /// grey axis. This fits the off-diagonal coefficients (rows keep their sum, so greys
+        /// stay exact) to minimise the colour error over an RGB grid, given that the vcgt
+        /// afterwards realises the target tone curve per channel.
+        /// </summary>
+        public static Matrix FitForEncodedInput(Matrix linear, Calibration calibration)
+        {
+            Matrix toXYZ = Colorimetry.RGBToXYZ(calibration.NativeColorSpace);
+            Func<double, double>[] eotf = new Func<double, double>[3];
+            for (int i = 0; i < 3; i++)
+            {
+                ToneCurve curve = calibration.FinalGamma != null ? new ScaledToneCurve(calibration.FinalGamma[i]) : (ToneCurve)new SrgbEOTF();
+                eotf[i] = Tabulate(curve);
+            }
+
+            var fit = new EncodedFit(linear, toXYZ, eotf);
+            double[] start = fit.OffDiagonals(linear);
+            double costBefore = fit.Cost(start, out double maxBefore);
+            double[] best = NelderMead(x => fit.Cost(x, out _), start, 0.02, 3000);
+            double costAfter = fit.Cost(best, out double maxAfter);
+
+            Matrix result = fit.Build(best);
+            Logger.Info($"Intel encoded-domain fit: rms dE {Math.Sqrt(costBefore):0.00} -> {Math.Sqrt(costAfter):0.00}, " +
+                $"max dE {maxBefore:0.00} -> {maxAfter:0.00}; m={Logger.Format(result)}");
+            return costAfter < costBefore ? result : linear;
+        }
+
+        private static Func<double, double> Tabulate(ToneCurve curve)
+        {
+            const int n = 4096;
+            double[] table = new double[n + 1];
+            for (int i = 0; i <= n; i++) table[i] = curve.SampleAt(i / (double)n);
+            return x =>
+            {
+                if (x <= 0) return table[0];
+                if (x >= 1) return table[n];
+                double f = x * n;
+                int i = (int)f;
+                return table[i] + (table[i + 1] - table[i]) * (f - i);
+            };
+        }
+
+        private class EncodedFit
+        {
+            private readonly double[,] _linear;
+            private readonly double[,] _toXYZ;
+            private readonly double[] _white;
+            private readonly Func<double, double>[] _eotf;
+            private readonly List<double[]> _samples = new List<double[]>();
+            private readonly List<double[]> _reference = new List<double[]>();
+
+            public EncodedFit(Matrix linear, Matrix toXYZ, Func<double, double>[] eotf)
+            {
+                _linear = ToArray(linear);
+                _toXYZ = ToArray(toXYZ);
+                _eotf = eotf;
+                _white = new double[3];
+                for (int r = 0; r < 3; r++) _white[r] = _toXYZ[r, 0] + _toXYZ[r, 1] + _toXYZ[r, 2];
+
+                const int levels = 9;
+                for (int a = 0; a < levels; a++)
+                    for (int b = 0; b < levels; b++)
+                        for (int c = 0; c < levels; c++)
+                        {
+                            if (a == b && b == c) continue; // greys are exact by construction
+                            double[] s = { a / (levels - 1.0), b / (levels - 1.0), c / (levels - 1.0) };
+                            double[] lin = { eotf[0](s[0]), eotf[1](s[1]), eotf[2](s[2]) };
+                            double[] native = new double[3];
+                            bool inGamut = true;
+                            for (int r = 0; r < 3; r++)
+                            {
+                                native[r] = _linear[r, 0] * lin[0] + _linear[r, 1] * lin[1] + _linear[r, 2] * lin[2];
+                                inGamut &= native[r] >= -1e-6 && native[r] <= 1 + 1e-6;
+                                native[r] = Clamp(native[r]);
+                            }
+                            if (!inGamut) continue; // unreachable either way; would only distort the fit
+                            _samples.Add(s);
+                            _reference.Add(Lab(native));
+                        }
+            }
+
+            public double[] OffDiagonals(Matrix m)
+            {
+                return new[] { m[0, 1], m[0, 2], m[1, 0], m[1, 2], m[2, 0], m[2, 1] };
+            }
+
+            public Matrix Build(double[] x)
+            {
+                double[,] m = new double[3, 3];
+                m[0, 1] = x[0]; m[0, 2] = x[1]; m[1, 0] = x[2]; m[1, 2] = x[3]; m[2, 0] = x[4]; m[2, 1] = x[5];
+                for (int r = 0; r < 3; r++)
+                {
+                    double sum = _linear[r, 0] + _linear[r, 1] + _linear[r, 2];
+                    double off = 0;
+                    for (int c = 0; c < 3; c++) if (c != r) off += m[r, c];
+                    m[r, r] = sum - off;
+                }
+                return Matrix.FromValues(m);
+            }
+
+            public double Cost(double[] x, out double max)
+            {
+                double[,] m = ToArray(Build(x));
+                double sum = 0;
+                max = 0;
+                double[] native = new double[3];
+                for (int k = 0; k < _samples.Count; k++)
+                {
+                    double[] s = _samples[k];
+                    for (int r = 0; r < 3; r++)
+                        native[r] = _eotf[r](Clamp(m[r, 0] * s[0] + m[r, 1] * s[1] + m[r, 2] * s[2]));
+                    double[] lab = Lab(native);
+                    double[] reference = _reference[k];
+                    double dl = lab[0] - reference[0], da = lab[1] - reference[1], db = lab[2] - reference[2];
+                    double e2 = dl * dl + da * da + db * db;
+                    sum += e2;
+                    if (e2 > max * max) max = Math.Sqrt(e2);
+                }
+                return sum / _samples.Count;
+            }
+
+            private double[] Lab(double[] rgb)
+            {
+                double[] f = new double[3];
+                for (int r = 0; r < 3; r++)
+                {
+                    double t = (_toXYZ[r, 0] * rgb[0] + _toXYZ[r, 1] * rgb[1] + _toXYZ[r, 2] * rgb[2]) / _white[r];
+                    f[r] = t > 216.0 / 24389 ? Math.Pow(t, 1 / 3.0) : (24389.0 / 27 * t + 16) / 116;
+                }
+                return new[] { 116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2]) };
+            }
+
+            private static double Clamp(double v) => v < 0 ? 0 : v > 1 ? 1 : v;
+
+            private static double[,] ToArray(Matrix m)
+            {
+                double[,] a = new double[3, 3];
+                for (int r = 0; r < 3; r++)
+                    for (int c = 0; c < 3; c++)
+                        a[r, c] = m[r, c];
+                return a;
+            }
+        }
+
+        private static double[] NelderMead(Func<double[], double> f, double[] start, double step, int maxEvaluations)
+        {
+            int n = start.Length;
+            var points = new double[n + 1][];
+            var values = new double[n + 1];
+            for (int i = 0; i <= n; i++)
+            {
+                points[i] = (double[])start.Clone();
+                if (i > 0) points[i][i - 1] += step;
+                values[i] = f(points[i]);
+            }
+
+            int evaluations = n + 1;
+            while (evaluations < maxEvaluations)
+            {
+                int[] order = Enumerable.Range(0, n + 1).OrderBy(i => values[i]).ToArray();
+                points = order.Select(i => points[i]).ToArray();
+                values = order.Select(i => values[i]).ToArray();
+
+                if (Math.Abs(values[n] - values[0]) < 1e-10) break;
+
+                double[] centroid = new double[n];
+                for (int i = 0; i < n; i++)
+                    for (int j = 0; j < n; j++)
+                        centroid[j] += points[i][j] / n;
+
+                Func<double, double[]> along = t => centroid.Select((c, j) => c + t * (points[n][j] - c)).ToArray();
+
+                double[] reflected = along(-1);
+                double fr = f(reflected); evaluations++;
+                if (fr < values[0])
+                {
+                    double[] expanded = along(-2);
+                    double fe = f(expanded); evaluations++;
+                    if (fe < fr) { points[n] = expanded; values[n] = fe; }
+                    else { points[n] = reflected; values[n] = fr; }
+                }
+                else if (fr < values[n - 1])
+                {
+                    points[n] = reflected; values[n] = fr;
+                }
+                else
+                {
+                    double[] contracted = fr < values[n] ? along(-0.5) : along(0.5);
+                    double fc = f(contracted); evaluations++;
+                    if (fc < Math.Min(fr, values[n]))
+                    {
+                        points[n] = contracted; values[n] = fc;
+                    }
+                    else
+                    {
+                        for (int i = 1; i <= n; i++)
+                        {
+                            points[i] = points[i].Select((v, j) => points[0][j] + 0.5 * (v - points[0][j])).ToArray();
+                            values[i] = f(points[i]); evaluations++;
+                        }
+                    }
+                }
+            }
+
+            int bestIndex = Enumerable.Range(0, n + 1).OrderBy(i => values[i]).First();
+            return points[bestIndex];
+        }
+
+        #endregion
+
+        #region Escape helpers
+
+        private static byte[] ReadCsc(uint hAdapter, uint displayId, out int status)
         {
             byte[] csc = new byte[CscPayloadSize];
             BitConverter.GetBytes(CscGet).CopyTo(csc, 0);
             BitConverter.GetBytes((int)displayId).CopyTo(csc, 4);
             BitConverter.GetBytes(CscHueAndSaturation).CopyTo(csc, 8);
-            return RawEscape(hAdapter, ComEscGetSetCscCoefficients, csc) == 0 ? csc : null;
+            status = RawEscape(hAdapter, ComEscGetSetCscCoefficients, csc);
+            return csc;
         }
 
         private static int SetCsc(uint hAdapter, uint displayId, float[] coefficients, uint mode)
@@ -358,70 +497,10 @@ namespace msovideo_srgb
             BitConverter.GetBytes(CscSet).CopyTo(csc, 0);
             BitConverter.GetBytes((int)displayId).CopyTo(csc, 4);
             BitConverter.GetBytes(CscHueAndSaturation).CopyTo(csc, 8);
-
             for (int i = 0; i < 9; i++)
-            {
-                float value = coefficients[i];
-                if (value < CscMin) value = CscMin;
-                if (value > CscMax) value = CscMax;
-                BitConverter.GetBytes(value).CopyTo(csc, 14 + i * 4);
-            }
-
+                BitConverter.GetBytes(coefficients[i]).CopyTo(csc, 14 + i * 4);
             BitConverter.GetBytes(mode).CopyTo(csc, 50);
             return RawEscape(hAdapter, ComEscGetSetCscCoefficients, csc);
-        }
-
-        private static void ClearCsc(uint hAdapter, uint displayId)
-        {
-            float[] identity = { 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f };
-            SetCsc(hAdapter, displayId, identity, CscModeNotActive);
-        }
-
-        private static int SetGamma(uint hAdapter, uint displayId,
-            ushort[] red, ushort[] green, ushort[] blue, ushort validEntries, uint lutType)
-        {
-            byte[] gamma = new byte[GammaPayloadSize];
-            BitConverter.GetBytes((int)displayId).CopyTo(gamma, 0);
-
-            for (int i = 0; i < LutEntries; i++)
-            {
-                BitConverter.GetBytes(red[i]).CopyTo(gamma, 4 + i * 2);
-                BitConverter.GetBytes(green[i]).CopyTo(gamma, 4 + 2048 + i * 2);
-                BitConverter.GetBytes(blue[i]).CopyTo(gamma, 4 + 4096 + i * 2);
-            }
-
-            BitConverter.GetBytes(validEntries).CopyTo(gamma, 6148);
-            BitConverter.GetBytes(lutType).CopyTo(gamma, 6150);
-            return RawEscape(hAdapter, ComEscSetGamma, gamma);
-        }
-
-        private static void ClearAbsoluteGamma(uint hAdapter, uint displayId)
-        {
-            // The ABSOLUTE LUT is a separate hardware stage from the legacy 256-entry
-            // relative ramp (GET_LAST_APPLIED_GAMMA cannot read it back). Reset it
-            // explicitly to linear so Apply(LUT) is always fully undone.
-            ushort[] linear = new ushort[LutEntries];
-            for (int i = 0; i < LutEntries; i++)
-                linear[i] = (ushort)Math.Round(i * ushort.MaxValue / (double)(LutEntries - 1));
-            SetGamma(hAdapter, displayId, linear, linear, linear, LutEntries, LutTypeAbsolute);
-        }
-
-        private static void ClearGamma(uint hAdapter, uint displayId)
-        {
-            ClearAbsoluteGamma(hAdapter, displayId);
-
-            ushort[] relative = new ushort[LutEntries];
-            for (int i = 0; i < 256; i++)
-                relative[i] = (ushort)(i * 257);
-            SetGamma(hAdapter, displayId, relative, relative, relative, 256, LutTypeRelative);
-        }
-
-        private static ushort[] ReadGammaChannel(byte[] gamma, int offset)
-        {
-            ushort[] channel = new ushort[LutEntries];
-            for (int i = 0; i < LutEntries; i++)
-                channel[i] = BitConverter.ToUInt16(gamma, 4 + offset + i * 2);
-            return channel;
         }
 
         /// <summary>

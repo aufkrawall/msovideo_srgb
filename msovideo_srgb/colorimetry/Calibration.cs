@@ -85,9 +85,7 @@ namespace msovideo_srgb
             NativeColorSpace = new Colorimetry.ColorSpace(Colorimetry.PCSXYZToXYZ(NativeColorSpacePCS, Colorimetry.XYToXYZ(Colorimetry.D65)));
             NativeWhite = profile.whitePoint;
 
-            // Always retain the profile's VCGT curves. They are needed to build an
-            // output VCGT for applicators whose gamma path is WCS (Intel Gen9.5),
-            // independent of whether the input profile's VCGT is used in calibration.
+            // Input profile's vcgt, kept for diagnostics only (ReGamma already contains it).
             Vcgt = profile.vcgt;
 
             RGBGains = Matrix.One3x1();

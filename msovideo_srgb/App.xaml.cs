@@ -48,6 +48,9 @@ namespace msovideo_srgb
 
             base.OnStartup(e);
 
+            Logger.Info("Startup v" + AboutWindow.Version + " on " + Environment.OSVersion + " args=" + string.Join(" ", e.Args));
+            DispatcherUnhandledException += (s, ex) => Logger.Error("Unhandled UI exception", ex.Exception);
+
             MainWindow = new MainWindow();
 
             if (MainWindow.WindowState == WindowState.Normal)

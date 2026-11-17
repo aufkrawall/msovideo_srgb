@@ -128,6 +128,34 @@ namespace msovideo_srgb
             profileGenerator.AddTag("MHC2", ICCProfileGenerator.MakeMHC2(minLuminance, peakLuminance, matrix, luts));
         }
 
+        /// <summary>
+        /// Per-channel video card gamma table for hardware whose only LUT sits after the
+        /// colour-space matrix (Intel Gen9 via WCS). It is the same transfer as the MHC2
+        /// regamma LUT: DeGamma (target tone curve incl. whitepoint gain and black handling)
+        /// followed by ReGamma (inverse of the measured panel response, which already
+        /// contains the input profile's own vcgt). Without a tone-curve change it reduces
+        /// to the per-channel whitepoint/luminance gain.
+        /// </summary>
+        public static ToneCurve[] MakeVcgtCurves(Calibration calibration)
+        {
+            var curves = new ToneCurve[3];
+            for (int i = 0; i < 3; i++)
+            {
+                int ch = i;
+                if (calibration.DeGamma != null)
+                {
+                    curves[i] = new ScaledToneCurve(isAbsolute: true,
+                        sampleAt: x => calibration.ReGamma[ch].SampleAt(calibration.DeGamma[ch].SampleAt(x)));
+                }
+                else
+                {
+                    double gain = calibration.ReGamma[ch].SampleAt(calibration.RGBGains[ch]);
+                    curves[i] = new ScaledToneCurve(isAbsolute: true, sampleAt: x => x * gain);
+                }
+            }
+            return curves;
+        }
+
         public static void CreateProfile(string profileName, uint resolution)
         {
             var profileGenerator = new ICCProfileGenerator();
@@ -185,31 +213,11 @@ namespace msovideo_srgb
 
             profileGenerator.AddTag("lumi", ICCProfileGenerator.MakeLuminanceTag(maxFullFrameLuminance));
 
-            if (reportSettings.IncludeVcgt && calibration.Vcgt != null)
+            if (reportSettings.IncludeVcgt)
             {
-                // The profile's reported TRC is what Windows WCS expects the display to
-                // follow. The original vcgt makes the panel respond as sRGB, so to reach a
-                // different target T we compose: Vnew(x) = Vorig(srgb^-1(T(x))).
-                // Windows then loads Vnew into the driver's gamma LUT, applying T.
-                var srgb = new SrgbEOTF();
-                var reported = new ToneCurve[3];
-                var composed = new ToneCurve[3];
-                for (int j = 0; j < 3; j++)
-                {
-                    int ch = j;
-                    if (reportSettings.CurveOverride != null)
-                        reported[j] = reportSettings.CurveOverride;
-                    else if (reportSettings.ReportGammaSRGB)
-                        reported[j] = srgb;
-                    else
-                        reported[j] = calibration.FinalGamma[ch];
-
-                    ToneCurve target = reported[j];
-                    composed[j] = new ScaledToneCurve(isAbsolute: true, sampleAt: x =>
-                        calibration.Vcgt[ch].SampleAt(srgb.SampleInverseAt(target.SampleAt(x))));
-                }
-                profileGenerator.AddTag("vcgt",
-                    ICCProfileGenerator.MakeVcgtTag(composed, reportSettings.CurvesResolution));
+                ToneCurve[] curves = MakeVcgtCurves(calibration);
+                profileGenerator.AddTag("vcgt", ICCProfileGenerator.MakeVcgtTag(curves, reportSettings.CurvesResolution));
+                Logger.Info($"Profile {profileName}: vcgt written ({reportSettings.CurvesResolution} entries) {Logger.Format(curves)}");
             }
 
             if (reportSettings.IncludeMHC2)

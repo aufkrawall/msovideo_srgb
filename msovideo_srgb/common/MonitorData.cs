@@ -38,6 +38,10 @@ namespace msovideo_srgb
 
             ICCProfileNameSDR = DisplayColorProfileManager.GetManagedProfileName(Display, false);
 
+            Logger.Info($"Display {number}: {display.SourceDeviceName} '{display.FriendlyDeviceName}' target={display.TargetId} " +
+                $"HDR={display.HdrActive} ACM={display.AcmActive} adapter={display.SourceAdapterName} " +
+                $"applicators=[{string.Join(", ", Applicators.Select(a => a.Name))}]");
+
             Exceptions = new List<Exception>();
         }
 
@@ -85,7 +89,7 @@ namespace msovideo_srgb
             }
             if (!ActiveApplicator.HandleProfile)
             {
-                ActionScheduler.Add(Path, () => DisplayColorProfileManager.UnapplyProfile(Display, ICCProfileNameSDR, hdr: false, force: false), HandleNonCriticalException);
+                ActionScheduler.Add(Path, () => DisplayColorProfileManager.UnapplyProfile(Display, ICCProfileNameSDR, hdr: false, force: ActiveApplicator.ProfileIncludeVcgt), HandleNonCriticalException);
             }
 
             if (!doClamp || !CanClamp) return;
@@ -102,20 +106,13 @@ namespace msovideo_srgb
                 }
 
                 reportSettings.IncludeMHC2 = ActiveApplicator.ProfileIncludeMHC2;
-                // For VCGT-based applicators (Intel), gamma must be delivered via the
-                // profile tag whenever it is being calibrated — either explicitly to a
-                // target (CalibrateGamma) or from the input profile's own VCGT (UseVcgt).
-                // The "Apply gamma calibration from VCGT" checkbox is hidden when a
-                // target is selected, so gating only on UseVcgt would drop gamma.
-                reportSettings.IncludeVcgt = ActiveApplicator.ProfileIncludeVcgt
-                    && (UseVcgt || CalibrateGamma);
+                // For VCGT-based applicators (Intel) the vcgt carries whitepoint, luminance
+                // limit and tone curve in every configuration, so it is always written.
+                reportSettings.IncludeVcgt = ActiveApplicator.ProfileIncludeVcgt;
                 reportSettings.CurvesResolution = ActiveApplicator.SupportCurveResolution ? CurveResolution : 256;
                 reportSettings.ReportWhiteD65 = ReportWhiteD65 || AcmActive;
                 reportSettings.ReportColorSpaceSRGB = ReportColorSpaceSRGB && !AcmActive;
-                // With VCGT, the reported TRC plus the composed vcgt IS the applied
-                // gamma, so it must report the selected target curve, not plain sRGB.
-                reportSettings.ReportGammaSRGB = ReportGammaSRGB && !AcmActive
-                    && !reportSettings.IncludeVcgt;
+                reportSettings.ReportGammaSRGB = ReportGammaSRGB && !AcmActive;
 
                 if (ExcludeHdrMetadata)
                 {
@@ -196,6 +193,16 @@ namespace msovideo_srgb
 
                 if (calibration != null)
                 {
+                    Logger.Info($"Clamp SDR {Display.SourceDeviceName} via {ActiveApplicator.Name}: " +
+                        $"source={(UseIcc ? "ICC " + ProfilePath : "EDID")} target={Target} white={TargetWhite} " +
+                        $"calibrateGamma={CalibrateGamma} gamma={SelectedGamma} custom={CustomGamma}/{CustomPercentage}% useVcgt={UseVcgt} " +
+                        $"limitLum={LimitLuminance}/{MaxLuminance} includeVcgt={reportSettings.IncludeVcgt} optimize={reportSettings.OptimizeMatrix} " +
+                        $"resolution={reportSettings.CurvesResolution}");
+                    Logger.Info($"  MatrixRGBToRGB={Logger.Format(calibration.MatrixRGBToRGB)} RGBGains={Logger.Format(calibration.RGBGains)} " +
+                        $"TargetWhite={Logger.Format(calibration.TargetWhite)} DeGamma={(calibration.DeGamma != null)} " +
+                        $"inputVcgt={(calibration.Vcgt == null ? "none" : Logger.Format(calibration.Vcgt))}");
+                    Logger.Info($"  FinalGamma {Logger.Format(calibration.FinalGamma)}");
+
                     ActionScheduler.Add(Path, () => ActiveApplicator.ApplySDR(calibration, reportSettings), HandleClampException);
 
                     if (!ActiveApplicator.HandleProfile && (!ActiveApplicator.ProfileOptional || CreateProfile))
@@ -280,6 +287,7 @@ namespace msovideo_srgb
 
         private void HandleClampException(Exception e)
         {
+            Logger.Error($"Clamp {Display.SourceDeviceName}", e);
             Exceptions.Add(e);
 
             Application.Current.Dispatcher.Invoke(() =>
@@ -310,6 +318,7 @@ namespace msovideo_srgb
 
         private void HandleNonCriticalException(Exception e)
         {
+            Logger.Error($"Non-critical {Display.SourceDeviceName}", e);
             Exceptions.Add(e);
             _viewModel.OnNonCriticalException();
         }
