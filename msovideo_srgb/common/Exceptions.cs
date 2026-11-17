@@ -25,6 +25,9 @@ namespace msovideo_srgb
         public ColorProfileOperationException(string operation, string profilePath, int errorCode) 
             : base($"{operation} failed for '{profilePath}' with error {errorCode}: {new Win32Exception(errorCode).Message}")
         { }
+
+        public ColorProfileOperationException(string message, Exception inner) : base(message, inner)
+        { }
     }
 
     public class ExternalAPIException : Exception

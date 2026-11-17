@@ -74,6 +74,46 @@ namespace msovideo_srgb
             return black + (sample - black) * (1 - black) / (white - black);
         }
 
+        /// <summary>
+        /// Raw panel response (profile vcgt NOT loaded) for drive value d in [0, 1], in the
+        /// profile's linear units (1 = the channel at the profile's calibrated white). The
+        /// profile only characterises drives up to vcgt(1); above that the response is
+        /// continued with the power law that matches it just below vcgt(1).
+        /// </summary>
+        public double RawSample(int i, double d)
+        {
+            double top = RawTop(i, out double exponent, out double topLight);
+            if (d <= top) return TrcSample(i, d);
+            return topLight * Math.Pow(d / top, exponent);
+        }
+
+        public double RawSampleInverse(int i, double light)
+        {
+            double top = RawTop(i, out double exponent, out double topLight);
+            if (light <= topLight) return TrcSampleInverse(i, light);
+            return Math.Min(1, top * Math.Pow(light / topLight, 1 / exponent));
+        }
+
+        /// <summary>Light of each channel at full drive (the panel's own white), relative to the profile's white.</summary>
+        public Matrix RawNativeGains()
+        {
+            return Matrix.FromValues(new[,] { { RawSample(0, 1) }, { RawSample(1, 1) }, { RawSample(2, 1) } });
+        }
+
+        private double RawTop(int i, out double exponent, out double topLight)
+        {
+            double top = vcgt != null ? Math.Max(1e-3, Math.Min(1, vcgt[i].SampleAt(1))) : 1;
+            topLight = TrcSample(i, top);
+            exponent = 2.2;
+            if (top < 1)
+            {
+                double lower = TrcSample(i, top * 0.85);
+                if (lower > 0 && topLight > lower)
+                    exponent = Math.Max(1.0, Math.Min(3.5, Math.Log(topLight / lower) / Math.Log(1 / 0.85)));
+            }
+            return top;
+        }
+
         public double Luminance(Matrix rgbGains, ToneCurve gamma = null)
         {
             Matrix scale = Matrix.One3x1();

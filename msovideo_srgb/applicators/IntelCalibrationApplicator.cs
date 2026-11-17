@@ -26,6 +26,9 @@ namespace msovideo_srgb
         public override bool ProfileIncludeVcgt => true;
         public override bool ProfileOptional => false;
 
+        // The generated profile's vcgt replaces the input profile's vcgt in the Windows LUT.
+        public override bool RawNativeWhite => true;
+
         public override List<string> Warnings
         {
             get

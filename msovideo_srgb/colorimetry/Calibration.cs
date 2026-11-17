@@ -79,8 +79,15 @@ namespace msovideo_srgb
 
         public Calibration(ICCMatrixProfile profile, Colorimetry.ColorSpace targetColorSpace, Colorimetry.Point targetWhitePoint, double luminance,
             bool useVcgt = false,
-            ToneCurve gamma = null)
+            ToneCurve gamma = null,
+            bool rawNative = false)
         {
+            // rawNative: "Native" white means the panel's own white (profile vcgt not loaded) in every
+            // gamma mode, and the output curves map to raw panel drive values with the profile's
+            // response extrapolated above vcgt(1) (needed to reach the raw white). Used by applicators
+            // whose output LUT replaces the profile vcgt (Intel: CSC + Windows vcgt).
+            Func<int, double, double> rawInverse = (c, x) => rawNative ? profile.RawSampleInverse(c, x) : profile.TrcSampleInverse(c, x);
+
             NativeColorSpacePCS = Colorimetry.XYZToPCSXYZ(profile.matrixXYZ, profile.whitePoint);
             NativeColorSpace = new Colorimetry.ColorSpace(Colorimetry.PCSXYZToXYZ(NativeColorSpacePCS, Colorimetry.XYToXYZ(Colorimetry.D65)));
             NativeWhite = profile.whitePoint;
@@ -91,7 +98,14 @@ namespace msovideo_srgb
             RGBGains = Matrix.One3x1();
             if (targetWhitePoint.Equals(Colorimetry.NativeWhite))
             {
-                if (gamma == null && !useVcgt && profile.vcgt != null)
+                if (rawNative && profile.vcgt != null)
+                {
+                    RGBGains = profile.RawNativeGains();
+                    TargetWhite = Colorimetry.PCSXYZToXYZ(NativeColorSpacePCS, NativeWhite) * RGBGains;
+                    TargetWhite /= TargetWhite[1];
+                    ApplyRGBGainsToNative(RGBGains);
+                }
+                else if (gamma == null && !useVcgt && profile.vcgt != null)
                 {
                     Matrix appliedRGBGains = Matrix.FromDiagonal(new double[] {
                         profile.TrcSample(0, profile.vcgt[0].SampleAt(1), true, Matrix.One3x1()),
@@ -148,11 +162,16 @@ namespace msovideo_srgb
                     }
                     else
                     {
-                        FinalGamma[i] = new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => profile.TrcSample(_i, x, !useVcgt, RGBGains));
-                        DeGamma[i] = new ScaledToneCurve(isAbsolute: false, sampleAt: (x) => profile.TrcSample(_i, x, !useVcgt), white: profile.TrcSample(_i, 1, !useVcgt));
+                        // rawNative: each channel's calibrated TRC is normalised to reach 1 at full input, so the
+                        // white is set by the gains alone (TRC tops below 1 would otherwise tint it), and the
+                        // output follows that normalised TRC exactly, whatever the gains.
+                        FinalGamma[i] = rawNative
+                            ? new ScaledToneCurve(isAbsolute: false, sampleAt: (x) => profile.TrcSample(_i, x, false), black: profile.TrcSample(_i, 0, false), white: 1)
+                            : new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => profile.TrcSample(_i, x, !useVcgt, RGBGains));
+                        DeGamma[i] = new ScaledToneCurve(isAbsolute: false, sampleAt: (x) => profile.TrcSample(_i, x, !useVcgt), white: rawNative ? 1 : profile.TrcSample(_i, 1, !useVcgt));
                         scale = new ScaledToneCurve(new GammaToneCurve(1), profile.TrcSample(_i, 0), RGBGains[i]);
                     }
-                    ReGamma[i] = new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => profile.TrcSampleInverse(_i, scale.SampleAt(x)));
+                    ReGamma[i] = new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => rawInverse(_i, scale.SampleAt(x)));
                 }
             }
             else
@@ -160,14 +179,26 @@ namespace msovideo_srgb
                 for (int i = 0; i < 3; i++)
                 {
                     int _i = i;
-                    FinalGamma[i] = new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => profile.TrcSample(_i, x, !useVcgt, RGBGains));
-                    ReGamma[i] = new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => profile.TrcSampleInverse(_i, x));
+                    FinalGamma[i] = rawNative
+                        ? new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => RawNormalized(profile, _i, x, RGBGains[_i]))
+                        : new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => profile.TrcSample(_i, x, !useVcgt, RGBGains));
+                    ReGamma[i] = new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => rawInverse(_i, x));
                 }
             }
 
             PeakLuminance = luminance;
             MaxFullFrameLuminance = luminance;
             MinLuminance = profile.tagBlack * profile.luminance;
+        }
+
+        // Raw panel tone for drive x * white drive, normalised like ICCMatrixProfile.TrcSample(i, x, true, gains).
+        private static double RawNormalized(ICCMatrixProfile profile, int i, double x, double gain)
+        {
+            double black = profile.RawSample(i, 0);
+            double whiteDrive = profile.RawSampleInverse(i, gain);
+            double white = profile.RawSample(i, whiteDrive);
+            double sample = profile.RawSample(i, x * whiteDrive);
+            return white - black <= 0 ? x : black + (sample - black) * (1 - black) / (white - black);
         }
 
         private void ApplyRGBGainsToNative(Matrix rgbGains)

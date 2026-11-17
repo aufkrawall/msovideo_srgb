@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 
 namespace msovideo_srgb
@@ -410,8 +412,43 @@ namespace msovideo_srgb
                 fs.Write(profileData, 0, profileData.Length);
             }
             
-            DisplayColorProfileManager.UninstallProfile(profileName, true);
+            try
+            {
+                DisplayColorProfileManager.UninstallProfile(profileName, true);
+            }
+            catch (ColorProfileOperationException ex) when (ex.Message.Contains("error 5:"))
+            {
+                throw new ColorProfileOperationException(
+                    $"The installed profile '{profileName}' was created by msovideo_srgb running as administrator and cannot be " +
+                    "replaced without elevation, so its gamma/whitepoint curves are stale. Start msovideo_srgb once as " +
+                    "administrator (it then hands the file back to your account) or remove the profile in Color Management.", ex);
+            }
             DisplayColorProfileManager.InstallProfile(profilePath);
+            HandBackToUser(profileName);
+        }
+
+        // A profile installed by an elevated instance is owned by Administrators; a later non-elevated
+        // instance could then not replace it. Give the file back to the interactive user.
+        private static void HandBackToUser(string profileName)
+        {
+            try
+            {
+                using (var identity = WindowsIdentity.GetCurrent())
+                {
+                    if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return;
+                    string installed = Path.Combine(Environment.SystemDirectory, "spool", "drivers", "color", profileName);
+                    if (!File.Exists(installed)) return;
+                    FileSecurity security = File.GetAccessControl(installed);
+                    security.SetOwner(identity.User);
+                    security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl, AccessControlType.Allow));
+                    File.SetAccessControl(installed, security);
+                    Logger.Info($"Profile {profileName}: owner set to {identity.Name} (installed by an elevated instance)");
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Profile {profileName}: could not hand ownership back to the user", ex);
+            }
         }
 
         public static bool IsGeneratedByThis(string profileName)

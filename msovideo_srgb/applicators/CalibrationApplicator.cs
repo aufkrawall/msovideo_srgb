@@ -28,6 +28,12 @@ namespace msovideo_srgb
         public virtual bool ProfileIncludeMHC2 => false;
         public virtual bool ProfileIncludeVcgt => false;
 
+        /// <summary>
+        /// True when the applicator's output curves replace the profile vcgt, so "Native" white can mean
+        /// the panel's own white (vcgt not loaded) in every gamma mode. See Calibration(rawNative).
+        /// </summary>
+        public virtual bool RawNativeWhite => false;
+
         public virtual bool SupportDithering => false;
         public virtual bool RequiresDitheringRestore => false;
         public virtual Dithering Dithering { get; set; }

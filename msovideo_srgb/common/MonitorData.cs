@@ -146,6 +146,10 @@ namespace msovideo_srgb
                     {
                         rgbGains = Colorimetry.RGBGainsForWhite(profile.matrixXYZ, TargetWhitePoint);
                     }
+                    else if (ActiveApplicator.RawNativeWhite && profile.vcgt != null)
+                    {
+                        rgbGains = profile.RawNativeGains();
+                    }
 
                     double luminance = profile.Luminance(rgbGains);
                     if (LimitLuminance)
@@ -188,7 +192,7 @@ namespace msovideo_srgb
                         reportSettings.OptimizeMatrixAcmMode = AcmActive;
                     }
 
-                    calibration = new Calibration(profile, TargetColorSpace, TargetWhitePoint, luminance, UseVcgt, gamma);
+                    calibration = new Calibration(profile, TargetColorSpace, TargetWhitePoint, luminance, UseVcgt, gamma, ActiveApplicator.RawNativeWhite);
                 }
 
                 if (calibration != null)
