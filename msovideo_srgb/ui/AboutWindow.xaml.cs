@@ -21,7 +21,7 @@ namespace msovideo_srgb
             };
             System.Diagnostics.Process.Start(processStartInfo);
         }
-        public static string Version => string.Join(".", Assembly.GetExecutingAssembly().GetName().Version.ToString().Split('.').Take(3));
+        public static string Version => Assembly.GetExecutingAssembly().GetName().Version.ToString();
         public static string Commit => Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "Commit")?.Value;
     }
 }

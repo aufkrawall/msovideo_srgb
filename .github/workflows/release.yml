@@ -30,7 +30,7 @@ jobs:
       - name: Validate version format
         run: |
           $version = "${{ github.event.inputs.version }}"
-          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+          if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
             Write-Error "Version format incorrect"
             exit 1
           }

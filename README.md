@@ -1,4 +1,6 @@
-## [Download latest release](https://github.com/guzenco/msovideo_srgb/releases/latest/)
+## [Download latest release](https://github.com/aufkrawall/msovideo_srgb/releases/latest/)
+
+> This is a fork of [guzenco/msovideo_srgb](https://github.com/guzenco/msovideo_srgb) that adds calibration support for legacy Intel GPUs (Gen9/Gen9.5). If you don't need that, use the original. Please report problems with this fork [here](https://github.com/aufkrawall/msovideo_srgb/issues), not upstream.
 
 # About
 
@@ -12,7 +14,7 @@ For HDR mode, ICC profiles can be used to calibrate display gamma to PQ ST2084 (
 
 The tool generates and applies an ICC profile (optional when a GPU driver API is used) that contains idealized display characteristics under applied color transformations. In other words, this profile describes the display as ideally matching the selected color space and gamma, allowing applications that support ICC profiles to deliver accurate and consistent results.
 
-Supported GPU driver APIs: NVAPI (NVIDIA) and ADL (AMD).
+Supported GPU driver APIs: NVAPI (NVIDIA), ADL (AMD) and the display driver interface of legacy Intel GPUs.
 
 # System requirements
 
@@ -28,6 +30,8 @@ Windows 10, version 2004 (20H1) or later:
 * NVIDIA GTX 10xx, or later (Pascal+)
 * Qualcomm 8CX Gen 3, or later; 7C Gen 3, or later
 
+Intel Gen9/Gen9.5 GPUs do not support MHC2, but can be calibrated with the `Intel` applicator. See "Notes for legacy Intel GPUs" below.
+
 # Usage
 
 Extract `msovideo_srgb.zip` somewhere under your user directory and run `msovideo_srgb.exe`. To enable/disable the sRGB clamp for a displays, simply toggle the "Clamped" checkbox. For using ICC profiles, click the "Advanced" button. There, if available, you can select a GPU driver API, which will also provide dithering options.
@@ -35,6 +39,19 @@ Extract `msovideo_srgb.zip` somewhere under your user directory and run `msovide
 Settings under "MHC2 Profile" can be used to resolve compatibility issues, such as unwanted gamma 2.2 to sRGB transformation, with color-aware applications.
 
 The clamp may be lost under certain conditions. You can leave the application running minimized in the background to have it automatically reapply the clamp.
+
+# Notes for legacy Intel GPUs
+
+Click "Advanced" and select `Intel` in the list at the bottom left. The default, MHC2, has no effect on these GPUs. Administrator rights are not required.
+
+* Tested only on UHD Graphics 600 with driver 31.0.101.2140 and its internal display. Other Gen9/Gen9.5 GPUs may work, but are untested.
+* SDR only. HDR and ACM must be off.
+* White point and gamma are applied through the VCGT of the generated profile, so other software that loads its own calibration curves (such as the DisplayCAL profile loader) must be disabled.
+* The hardware applies the color matrix to gamma-encoded values, so saturated colors are an approximation. Grays are not affected.
+* The matrix output is limited to 8 bits, so slight banding in colored gradients is possible.
+* The matrix is shared with the hue and saturation controls of Intel's graphics software, so don't use both at once.
+
+The app writes `msovideo_srgb.log` next to the exe. It can contain your user name, local paths and display identifiers, so check it before attaching it to an issue. Technical details are in [llm-wiki/intel-gen9.md](llm-wiki/intel-gen9.md).
 
 # Notes for use with EDID data
 
