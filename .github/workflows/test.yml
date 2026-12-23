@@ -1,0 +1,26 @@
+name: Test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Build
+        run: msbuild tests/msovideo_srgb.Tests.csproj -restore -p:Configuration=Release -p:Platform=x64
+
+      - name: Run checks
+        run: tests/bin/x64/Release/msovideo_srgb.Tests.exe
