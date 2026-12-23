@@ -2,7 +2,7 @@
 
 Changes in this fork. For everything else, see the [upstream releases](https://github.com/guzenco/msovideo_srgb/releases).
 
-## Unreleased
+## 2.0.4.1
 
 Based on upstream v2.0.4.
 
