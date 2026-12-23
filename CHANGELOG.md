@@ -2,6 +2,17 @@
 
 Changes in this fork. For everything else, see the [upstream releases](https://github.com/guzenco/msovideo_srgb/releases).
 
+## Unreleased
+
+### Improved
+
+- **Error messages:** the Intel applicator now reports an error if turning the clamp off fails, or if the profile that carries white point and gamma cannot be installed or removed. Driver errors show the status code in readable form.
+- **Log privacy:** the log masks the user profile path and no longer contains the Windows user name, the full path of the ICC profile or the full graphics adapter path.
+
+### Fixed
+
+- **Duplicate desktop mode:** the Intel applicator no longer clamps duplicated displays. Windows assigns one profile to both, so one display would have received the other's white point and gamma.
+
 ## 2.0.4.1
 
 Based on upstream v2.0.4.

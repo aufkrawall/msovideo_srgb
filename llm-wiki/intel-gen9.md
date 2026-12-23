@@ -15,6 +15,8 @@ MHC2 requires Gen11 (Ice Lake) or later. On this system the driver reports no MH
 
 The applicator is offered only for Gen9/Gen9.5 PCI device IDs (`IsGen9Adapter`). The IDs were checked against the Linux kernel list (`include/drm/intel/pciids.h`). On newer GPUs it would add nothing over MHC2, and clearing the CSC could reset the hue and saturation set in Intel's software.
 
+Duplicated displays are rejected: Windows assigns profiles per desktop source, so both displays would load the same `vcgt`.
+
 Neither stage needs administrator rights. The generated profile is therefore mandatory for this applicator.
 
 Code: `applicators/IntelCalibrationApplicator.cs`, `tools/intel/IntelDisplayColorManager.cs`, `ColorProfileFactory.MakeVcgtCurves` and `ICCProfileGenerator.MakeVcgtTag`.
@@ -74,7 +76,14 @@ Do not simply turn `RawNativeWhite` off to change this. It also corrects small w
 - Everything after the LUT keeps more than 8 bits.
 - No usable driver setting was found that improves this. Setting the driver's `NumGammaBits` registry value to 10 produced a black screen; do not try it.
 
+## Checked by calculation
+
+`tests/Program.cs` simulates the matrix, the `vcgt` and the panel response for a synthetic wide gamut panel. It checks that white lands on its target, that greys follow the selected gamma and that the curves never fall. The same simulation was run once with 16 real ICC profiles and 1,920 setting combinations, down to 40% luminance: white was exact to four decimals and grey lightness stayed within about 1 L* of its target. This checks the maths, not the hardware.
+
 ## Open questions
+
+- Whether Night Light, which may use the same gamma LUT, keeps or replaces the `vcgt`.
+- How strongly the `vcgt` may deviate from linear before Windows refuses to load it. This matters for strong luminance limits.
 
 - Behaviour on other Gen9 GPUs, on external displays and with several displays.
 - Whether the calibration holds during exclusive fullscreen or independent flip. The app disables flip optimisation for a moment after applying, as it does for NVAPI, but this was not tested on its own.

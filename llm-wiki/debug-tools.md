@@ -138,7 +138,7 @@ For universal binaries, inspect each relevant architecture slice independently w
 
 ## Project-specific additions
 
-- `msovideo_srgb.log`, next to the exe, records startup, display and applicator detection, calibration inputs, the fitted Intel matrix, escape status codes and errors. It rotates to `.old.log` above 2 MB. It can contain user names, local paths and display identifiers, so redact it before sharing.
-- Useful Intel lines: `Intel probe` (support flag and CSC mode), `Intel CSC apply` (status and matrix), `Intel encoded-domain fit` (expected colour error), `vcgt written`.
+- `msovideo_srgb.log`, next to the exe, records startup, display and applicator detection, calibration inputs, the fitted Intel matrix, escape status codes and errors. It rotates to `.old.log` above 2 MB. The user profile path is masked, but file names, other paths and display identifiers can remain, so check it before sharing.
+- Useful Intel lines: `Intel probe` (support flag and CSC mode), `Intel CSC write` (mode, status and matrix), `Intel encoded-domain fit` (expected colour error), `Generated vcgt`.
 - Status `0xC000000D` from the CSC escape while a panel is off is expected; the app probes again on wake.
 - Release builds emit no PDB (`DebugType` is `none` for `Release|x64`). Use a Debug build for symbols.

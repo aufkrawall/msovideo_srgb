@@ -70,7 +70,7 @@ Regression coverage and diagnosability are first-class deliverables, not optiona
 
 ## Project-specific constraints
 
-- Build (Visual Studio 2022 or later with the .NET desktop workload): `msbuild msovideo_srgb.sln -restore -p:Configuration=Release`. Output: `msovideo_srgb/bin/x64/Release/msovideo_srgb.exe`. There is no automated test project.
+- Build (Visual Studio 2022 or later with the .NET desktop workload): `msbuild msovideo_srgb.sln -restore -p:Configuration=Release`. Output: `msovideo_srgb/bin/x64/Release/msovideo_srgb.exe`. Test: `msbuild tests/msovideo_srgb.Tests.csproj -restore -p:Configuration=Release -p:Platform=x64`, then run `tests/bin/x64/Release/msovideo_srgb.Tests.exe` (exit code 0 means passed). `.github/workflows/test.yml` runs the same checks. They need no Intel hardware and change no display state.
 - Releases are built only by `.github/workflows/release.yml`, never uploaded from a local build. Versions are `<upstream version>.<fork revision>`, for example `2.0.4.1`.
 - Stay on .NET Framework 4.8 and C# 7.3; upstream has declined a move to newer .NET.
 - `msovideo_srgb.csproj` lists sources explicitly: add a `<Compile Include>` entry for every new file.
@@ -78,7 +78,8 @@ Regression coverage and diagnosability are first-class deliverables, not optiona
 - Keep behaviour of the MHC2, NVAPI and ADL applicators unchanged when working on the Intel path. Opt in through virtual members of `CalibrationApplicator`.
 - Intel path: use only the CSC escape. Do not write the driver's own gamma escapes; they are ineffective or persist to the registry.
 - Changes to what reaches the panel need a check on real Intel Gen9 hardware. An escape returning success does not prove a visible effect. State what was and was not verified on hardware.
-- Keep commits intended for upstream free of fork-only files (`AGENTS.md`, `CHANGELOG.md`, `llm-wiki/`, `tools/`, branding, release workflow changes).
+- Keep commits intended for upstream free of fork-only files and code (`AGENTS.md`, `CHANGELOG.md`, `llm-wiki/`, `tools/`, `tests/`, `common/Logger.cs`, branding, workflow changes).
+- Users attach `msovideo_srgb.log` to public issues. Do not log user names, full paths, or full adapter or display paths.
 - Never commit machine-specific data: user names, host names, local paths, display instance IDs, personal ICC profiles, `config.xml` or `msovideo_srgb.log`.
 
 ## Debugging and binary analysis

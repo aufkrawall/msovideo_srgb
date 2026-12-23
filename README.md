@@ -46,13 +46,14 @@ Click "Advanced" and select `Intel` in the list at the bottom left. The default,
 
 * Tested only on UHD Graphics 600 with driver 31.0.101.2140 and its internal display. Other Gen9/Gen9.5 GPUs may work, but are untested. The option is not offered on newer Intel GPUs, which support MHC2.
 * SDR only. HDR and ACM must be off.
+* Duplicate desktop mode is not supported, because Windows assigns one profile to both displays.
 * With an ICC profile that contains a VCGT, "Native" target white means the uncalibrated white of the panel. To keep the white point the profile was calibrated to, select that white point instead (usually D65).
 * White point and gamma are applied through the VCGT of the generated profile, so other software that loads its own calibration curves (such as the DisplayCAL profile loader) must be disabled.
 * The hardware applies the color matrix to gamma-encoded values, so saturated colors are an approximation. Grays are not affected.
 * The matrix output is limited to 8 bits, so slight banding in colored gradients is possible.
 * The matrix is shared with the hue and saturation controls of Intel's graphics software, so don't use both at once.
 
-The app writes `msovideo_srgb.log` next to the exe. It can contain your user name, local paths and display identifiers, so check it before attaching it to an issue. Technical details are in [llm-wiki/intel-gen9.md](llm-wiki/intel-gen9.md).
+The app writes `msovideo_srgb.log` next to the exe. Your user profile path is masked, but the log can still contain file names and display identifiers, so check it before attaching it to an issue. Technical details are in [llm-wiki/intel-gen9.md](llm-wiki/intel-gen9.md).
 
 # Notes for use with EDID data
 
