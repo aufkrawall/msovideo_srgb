@@ -7,7 +7,7 @@ using System.Reflection;
 namespace msovideo_srgb.Tests
 {
     /// <summary>
-    /// Checks for the Intel path that need no Intel hardware and change no display state.
+    /// Checks that need no Intel hardware and change no display state.
     /// Exit code 0 means all checks passed.
     /// </summary>
     internal static class Program
@@ -24,6 +24,7 @@ namespace msovideo_srgb.Tests
             Run("CSC coefficients are representable and keep greys", Quantization);
             Run("White, curves and greys hit their targets", CalibrationTargets);
             Run("Other applicators keep the profile's white as Native", NativeWhiteDefault);
+            Run("Only EDIDs with a correct checksum are accepted", EdidChecksum);
             Run("The log masks personal data", LogPrivacy);
 
             Console.WriteLine(_failures == 0 ? "All checks passed" : _failures + " check(s) failed");
@@ -241,6 +242,35 @@ namespace msovideo_srgb.Tests
             ICCMatrixProfile profile = SyntheticProfile();
             var other = new Calibration(profile, Colorimetry.sRGB, Colorimetry.NativeWhite, 200, gamma: new SrgbEOTF());
             for (int i = 0; i < 3; i++) CheckNear(other.TargetWhite[i], profile.whitePoint[i], 1e-9, "target white");
+        }
+
+        private static void EdidChecksum()
+        {
+            bool IsAccepted(byte[] data)
+            {
+                try
+                {
+                    new EDID(data);
+                    return true;
+                }
+                catch (EDIDException)
+                {
+                    return false;
+                }
+            }
+
+            // Cover every possible checksum value.
+            for (int value = 0; value < 256; value++)
+            {
+                var edid = new byte[128];
+                for (int i = 1; i < 7; i++) edid[i] = 0xFF;
+                edid[50] = (byte)value;
+                edid[127] = (byte)-edid.Sum(b => b);
+                Check(IsAccepted(edid), "a valid EDID with checksum " + edid[127] + " was rejected");
+
+                edid[60] ^= 0x55;
+                Check(!IsAccepted(edid), "a corrupt EDID with checksum " + edid[127] + " was accepted");
+            }
         }
 
         private static void LogPrivacy()

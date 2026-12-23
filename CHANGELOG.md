@@ -11,6 +11,7 @@ Changes in this fork. For everything else, see the [upstream releases](https://g
 
 ### Fixed
 
+- **Monitor data (EDID) check:** about 1 in 128 valid EDIDs was rejected, so the display was treated as sRGB and clamping to sRGB had no effect. Corrupt EDIDs were accepted. Affects all GPUs.
 - **Duplicate desktop mode:** the Intel applicator no longer clamps duplicated displays. Windows assigns one profile to both, so one display would have received the other's white point and gamma.
 
 ## 2.0.4.1
