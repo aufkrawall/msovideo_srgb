@@ -13,6 +13,8 @@ MHC2 requires Gen11 (Ice Lake) or later. On this system the driver reports no MH
 | Pipe CSC (3x3 matrix) | `D3DKMTEscape` to the display driver | Colour space conversion |
 | Gamma LUT after the CSC | `vcgt` tag in the generated ICC profile, loaded by Windows | White point, luminance limit, tone curve |
 
+The applicator is offered only for Gen9/Gen9.5 PCI device IDs (`IsGen9Adapter`). The IDs were checked against the Linux kernel list (`include/drm/intel/pciids.h`). On newer GPUs it would add nothing over MHC2, and clearing the CSC could reset the hue and saturation set in Intel's software.
+
 Neither stage needs administrator rights. The generated profile is therefore mandatory for this applicator.
 
 Code: `applicators/IntelCalibrationApplicator.cs`, `tools/intel/IntelDisplayColorManager.cs`, `ColorProfileFactory.MakeVcgtCurves` and `ICCProfileGenerator.MakeVcgtTag`.
@@ -57,6 +59,15 @@ A linear-light conversion can therefore only be approximated. `FitForEncodedInpu
 
 With this applicator, "Native" target white means the panel's own white, with the input profile's `vcgt` not loaded. `ICCMatrixProfile.RawSample` models that state and extrapolates above `vcgt(1)` with a local power law, because the profile never measured those drive levels.
 
+This differs from the other applicators only for ICC profiles with a `vcgt`, when gamma calibration or the VCGT option is on: there, "Native" means the white the profile was calibrated to. Calculated for the test profile, which was calibrated to D65:
+
+| "Native" means | White x, y | Approx. CCT | Relative luminance |
+|---|---|---|---|
+| Panel white (this applicator) | 0.2805, 0.2854 | 10050 K | 1.16 |
+| Profile white (other applicators) | 0.3127, 0.3288 | 6500 K | 1.00 |
+
+Do not simply turn `RawNativeWhite` off to change this. It also corrects small white errors for the other targets (about 0.002 in y for D65 with the test profile), and with no gamma option selected the matrix would then assume the panel white while the `vcgt` produces the profile white.
+
 ## Precision and banding
 
 - The CSC output reaches the gamma LUT with 8 bits, so coloured gradients can band slightly. Greys pass the CSC unchanged.
@@ -67,4 +78,4 @@ With this applicator, "Native" target white means the panel's own white, with th
 
 - Behaviour on other Gen9 GPUs, on external displays and with several displays.
 - Whether the calibration holds during exclusive fullscreen or independent flip. The app disables flip optimisation for a moment after applying, as it does for NVAPI, but this was not tested on its own.
-- Accuracy measured with a colorimeter.
+- Accuracy of the calibrated result measured with a colorimeter. So far, the input profile was measured with one, and the result was judged by eye.

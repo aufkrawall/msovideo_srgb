@@ -44,8 +44,9 @@ The clamp may be lost under certain conditions. You can leave the application ru
 
 Click "Advanced" and select `Intel` in the list at the bottom left. The default, MHC2, has no effect on these GPUs. Administrator rights are not required.
 
-* Tested only on UHD Graphics 600 with driver 31.0.101.2140 and its internal display. Other Gen9/Gen9.5 GPUs may work, but are untested.
+* Tested only on UHD Graphics 600 with driver 31.0.101.2140 and its internal display. Other Gen9/Gen9.5 GPUs may work, but are untested. The option is not offered on newer Intel GPUs, which support MHC2.
 * SDR only. HDR and ACM must be off.
+* With an ICC profile that contains a VCGT, "Native" target white means the uncalibrated white of the panel. To keep the white point the profile was calibrated to, select that white point instead (usually D65).
 * White point and gamma are applied through the VCGT of the generated profile, so other software that loads its own calibration curves (such as the DisplayCAL profile loader) must be disabled.
 * The hardware applies the color matrix to gamma-encoded values, so saturated colors are an approximation. Grays are not affected.
 * The matrix output is limited to 8 bits, so slight banding in colored gradients is possible.

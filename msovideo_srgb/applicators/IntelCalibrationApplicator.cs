@@ -3,7 +3,7 @@ using System.Collections.Generic;
 namespace msovideo_srgb
 {
     /// <summary>
-    /// Global SDR calibration for Intel Gen9/Gen9.5 (and compatible) GPUs.
+    /// Global SDR calibration for Intel Gen9/Gen9.5 GPUs.
     /// The colour-space conversion is applied via a direct D3DKMTEscape CSC call;
     /// whitepoint, luminance limit and tone curve are applied through the generated
     /// profile's vcgt tag (loaded by Windows into the post-CSC gamma LUT).
@@ -54,7 +54,7 @@ namespace msovideo_srgb
 
         public static CalibrationApplicator Init(Display display)
         {
-            if (!IntelDisplayColorManager.IsIntelDisplay(display)) return null;
+            if (!IntelDisplayColorManager.IsGen9Adapter(display.SourceAdapterName)) return null;
             if (!IntelDisplayColorManager.Probe(display)) return null;
 
             return new IntelCalibrationApplicator(display);

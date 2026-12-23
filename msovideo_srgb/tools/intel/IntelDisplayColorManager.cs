@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace msovideo_srgb
 {
@@ -114,14 +115,30 @@ namespace msovideo_srgb
 
         #region Detection
 
-        public static bool IsIntelDisplay(Display display)
-        {
-            if (display == null) return false;
+        // PCI device IDs of Gen9/Gen9.5 graphics. These high bytes are used by no other Intel generation:
+        // Skylake, Kaby Lake, Coffee/Whiskey Lake, Comet Lake.
+        private static readonly HashSet<int> Gen9DeviceIdPrefixes = new HashSet<int> { 0x19, 0x59, 0x3E, 0x9B };
 
-            // DISPLAYCONFIG_ADAPTER_NAME.adapterDevicePath is of the form
-            // "\\?\pci#ven_8086&dev_...#{...}" for Intel adapters.
-            string adapter = display.SourceAdapterName ?? string.Empty;
-            return adapter.IndexOf("ven_8086", StringComparison.OrdinalIgnoreCase) >= 0;
+        // Apollo Lake/Broxton, Gemini Lake, Amber Lake: the high byte is shared with other generations.
+        private static readonly HashSet<int> Gen9DeviceIds = new HashSet<int>
+        {
+            0x0A84, 0x1A84, 0x1A85, 0x5A84, 0x5A85, 0x3184, 0x3185, 0x87C0, 0x87CA
+        };
+
+        /// <summary>
+        /// True for Intel Gen9/Gen9.5 adapters. Later generations support MHC2 and must not be touched,
+        /// since clearing the CSC would also reset the hue and saturation set in Intel's software.
+        /// </summary>
+        /// <param name="adapterPath">
+        /// DISPLAYCONFIG_ADAPTER_NAME.adapterDevicePath, e.g. "\\?\pci#ven_8086&amp;dev_3185&amp;...".
+        /// </param>
+        public static bool IsGen9Adapter(string adapterPath)
+        {
+            Match match = Regex.Match(adapterPath ?? string.Empty, "ven_8086&dev_([0-9a-f]{4})", RegexOptions.IgnoreCase);
+            if (!match.Success) return false;
+
+            int deviceId = Convert.ToInt32(match.Groups[1].Value, 16);
+            return Gen9DeviceIdPrefixes.Contains(deviceId >> 8) || Gen9DeviceIds.Contains(deviceId);
         }
 
         public static bool Probe(Display display)
