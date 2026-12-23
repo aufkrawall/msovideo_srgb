@@ -76,8 +76,10 @@ jobs:
           path: ./artifact
 
       - name: Prepare release notes 
+        env:
+          NOTES: ${{ github.event.inputs.notes }}
         run: | 
-          $notes = "${{ github.event.inputs.notes }}" -replace "\\n","`n" 
+          $notes = $env:NOTES -replace "\\n","`n" 
           Set-Content -Path RELEASE_NOTES.md -Value $notes
 
       - name: Publish GitHub Release
