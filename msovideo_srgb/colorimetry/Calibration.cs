@@ -6,7 +6,6 @@ namespace msovideo_srgb
     {
         public ToneCurve[] DeGamma { get; set; }
         public ToneCurve[] ReGamma { get; set; }
-        public ToneCurve[] Vcgt { get; set; }
 
         public Matrix MatrixXYZToXYZ { get; set; }
         public Matrix MatrixRGBToRGB { get; set; }
@@ -91,10 +90,7 @@ namespace msovideo_srgb
             NativeColorSpacePCS = Colorimetry.XYZToPCSXYZ(profile.matrixXYZ, profile.whitePoint);
             NativeColorSpace = new Colorimetry.ColorSpace(Colorimetry.PCSXYZToXYZ(NativeColorSpacePCS, Colorimetry.XYToXYZ(Colorimetry.D65)));
             NativeWhite = profile.whitePoint;
-
-            // Input profile's vcgt, kept for diagnostics only (ReGamma already contains it).
-            Vcgt = profile.vcgt;
-
+            
             RGBGains = Matrix.One3x1();
             if (targetWhitePoint.Equals(Colorimetry.NativeWhite))
             {
@@ -162,9 +158,9 @@ namespace msovideo_srgb
                     }
                     else
                     {
-                        // rawNative: each channel's calibrated TRC is normalised to reach 1 at full input, so the
+                        // rawNative: each channel's calibrated TRC is normalized to reach 1 at full input, so the
                         // white is set by the gains alone (TRC tops below 1 would otherwise tint it), and the
-                        // output follows that normalised TRC exactly, whatever the gains.
+                        // output follows that normalized TRC exactly, whatever the gains.
                         FinalGamma[i] = rawNative
                             ? new ScaledToneCurve(isAbsolute: false, sampleAt: (x) => profile.TrcSample(_i, x, false), black: profile.TrcSample(_i, 0, false), white: 1)
                             : new ScaledToneCurve(isAbsolute: true, sampleAt: (x) => profile.TrcSample(_i, x, !useVcgt, RGBGains));
@@ -191,7 +187,7 @@ namespace msovideo_srgb
             MinLuminance = profile.tagBlack * profile.luminance;
         }
 
-        // Raw panel tone for drive x * white drive, normalised like ICCMatrixProfile.TrcSample(i, x, true, gains).
+        // Raw panel tone for drive x * white drive, normalized like ICCMatrixProfile.TrcSample(i, x, true, gains).
         private static double RawNormalized(ICCMatrixProfile profile, int i, double x, double gain)
         {
             double black = profile.RawSample(i, 0);

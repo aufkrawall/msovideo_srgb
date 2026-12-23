@@ -389,6 +389,8 @@ namespace msovideo_srgb
             }      
         }
 
+        private const int ErrorAccessDenied = 5;
+
         public void SaveAs(string profileName)
         {
             byte[] profileData = Generate();
@@ -416,10 +418,10 @@ namespace msovideo_srgb
             {
                 DisplayColorProfileManager.UninstallProfile(profileName, true);
             }
-            catch (ColorProfileOperationException ex) when (ex.Message.Contains("error 5:"))
+            catch (ColorProfileOperationException ex) when (ex.ErrorCode == ErrorAccessDenied)
             {
                 throw new ColorProfileOperationException(
-                    $"The installed profile '{profileName}' was created by msovideo_srgb running as administrator and cannot be " +
+                    $"The installed profile '{profileName}' was probably created by msovideo_srgb running as administrator and cannot be " +
                     "replaced without elevation, so its gamma/whitepoint curves are stale. Start msovideo_srgb once as " +
                     "administrator (it then hands the file back to your account) or remove the profile in Color Management.", ex);
             }
@@ -442,12 +444,12 @@ namespace msovideo_srgb
                     security.SetOwner(identity.User);
                     security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl, AccessControlType.Allow));
                     File.SetAccessControl(installed, security);
-                    Logger.Info($"Profile {profileName}: owner set to {identity.Name} (installed by an elevated instance)");
+                    Logger.Info("Profile installed by an elevated instance: ownership handed back to the user");
                 }
             }
             catch (Exception ex)
             {
-                Logger.Error($"Profile {profileName}: could not hand ownership back to the user", ex);
+                Logger.Error("Could not hand profile ownership back to the user", ex);
             }
         }
 

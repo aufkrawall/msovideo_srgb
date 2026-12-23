@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 namespace msovideo_srgb
 {
     /// <summary>
-    /// Colour control through the Intel display driver escape interface (D3DKMTEscape).
+    /// Color control through the Intel display driver escape interface (D3DKMTEscape).
     /// Neither admin rights nor an Intel background service are required. Tested on an
     /// UHD 600 (Gen9.5, DEV_3185) with driver 31.0.101.2140.
     ///
@@ -17,21 +17,6 @@ namespace msovideo_srgb
     /// </summary>
     public static class IntelDisplayColorManager
     {
-        /// <summary>
-        /// Signal domain the pipe CSC operates on. Linear means the driver linearises
-        /// before the CSC and re-encodes after it; Encoded means the CSC sees the
-        /// gamma-encoded framebuffer values (no degamma stage in use).
-        /// </summary>
-        public enum CscDomain { Linear, Encoded }
-
-        /// <summary>
-        /// Measured on UHD 600 / driver 31.0.101.2140 (visual match test):
-        /// with diag(k) the CSC output equals code value k*255 (k=0.5 -> 128, k=0.25 -> 64),
-        /// not the linear-light prediction (188 / 137). The escape-driven CSC therefore runs
-        /// on gamma-encoded values and the matrix is fitted accordingly.
-        /// </summary>
-        public static CscDomain Domain = CscDomain.Encoded;
-
         // Escape header
         private const uint GfxEscapeDisplayControl = 1; // major escape code
         private const ushort EscapeVersion = 2;
@@ -143,25 +128,9 @@ namespace msovideo_srgb
 
         public static bool Probe(Display display)
         {
-            uint hAdapter = OpenAdapter(display);
-            if (hAdapter == 0)
-            {
-                Logger.Info($"Intel probe {display.SourceDeviceName}: cannot open adapter");
-                return false;
-            }
-
-            try
-            {
-                byte[] csc = ReadCsc(hAdapter, display.TargetId, out int status);
-                bool supported = status == 0 && csc[12] != 0; // bCSCFeatureSupport
-                Logger.Info($"Intel probe {display.SourceDeviceName} target={display.TargetId} status=0x{status:X8} " +
-                    $"cscSupported={csc[12]} mode={BitConverter.ToUInt32(csc, 50)}");
-                return supported;
-            }
-            finally
-            {
-                CloseAdapter(hAdapter);
-            }
+            bool supported = TryReadCsc(display, out byte[] csc) && csc[12] != 0;
+            Logger.Info($"Intel probe {display.SourceDeviceName} target={display.TargetId}: cscSupported={supported} mode={BitConverter.ToUInt32(csc, 50)}");
+            return supported;
         }
 
         #endregion
@@ -170,65 +139,19 @@ namespace msovideo_srgb
 
         public static bool IsCalibrationActive(Display display)
         {
-            uint hAdapter = OpenAdapter(display);
-            if (hAdapter == 0) return false;
-
-            try
-            {
-                byte[] csc = ReadCsc(hAdapter, display.TargetId, out int status);
-                return status == 0 && BitConverter.ToUInt32(csc, 50) == CscModeRgbRgb;
-            }
-            finally
-            {
-                CloseAdapter(hAdapter);
-            }
+            return TryReadCsc(display, out byte[] csc) && BitConverter.ToUInt32(csc, 50) == CscModeRgbRgb;
         }
 
         public static void Apply(Display display, Calibration calibration)
         {
-            Matrix matrix = calibration.MatrixRGBToRGB ?? Matrix.Identity();
-
             // Whitepoint, luminance and tone curve are delivered by the profile's vcgt
-            // (post-CSC LUT); the CSC carries only the colour-space conversion.
-            if (Domain == CscDomain.Encoded)
-            {
-                matrix = FitForEncodedInput(matrix, calibration);
-            }
-
-            float[] coefficients = Quantize(matrix);
-
-            uint hAdapter = OpenAdapter(display);
-            if (hAdapter == 0)
-                throw new ExternalAPIException("IntelDisplayColorManager", -1);
-
-            try
-            {
-                int status = SetCsc(hAdapter, display.TargetId, coefficients, CscModeRgbRgb);
-                Logger.Info($"Intel CSC apply {display.SourceDeviceName} target={display.TargetId} domain={Domain} status=0x{status:X8} " +
-                    $"m=[{string.Join(", ", coefficients.Select(c => c.ToString("0.######")))}]");
-                if (status != 0)
-                    throw new ExternalAPIException("Intel CSC escape", status);
-            }
-            finally
-            {
-                CloseAdapter(hAdapter);
-            }
+            // (post-CSC LUT); the CSC carries only the color-space conversion.
+            WriteCsc(display, Quantize(FitForEncodedInput(calibration.MatrixRGBToRGB, calibration)), CscModeRgbRgb);
         }
 
         public static void Clear(Display display)
         {
-            uint hAdapter = OpenAdapter(display);
-            if (hAdapter == 0) return;
-
-            try
-            {
-                int status = SetCsc(hAdapter, display.TargetId, new float[] { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, CscModeNotActive);
-                Logger.Info($"Intel CSC clear {display.SourceDeviceName} status=0x{status:X8}");
-            }
-            finally
-            {
-                CloseAdapter(hAdapter);
-            }
+            WriteCsc(display, new float[] { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, CscModeNotActive);
         }
 
         #endregion
@@ -240,9 +163,9 @@ namespace msovideo_srgb
         /// on the magnitude (2^-12 below 0.125 ... 2^-7 up to 3.9921875). Coefficients are
         /// pre-rounded to exactly representable values so the driver's own rounding cannot shift
         /// them, and each row is nudged (via its finest-step coefficient) so its sum - and with
-        /// it the grey axis - stays as close as possible to the unquantised matrix.
+        /// it the grey axis - stays as close as possible to the unquantized matrix.
         /// </summary>
-        public static float[] Quantize(Matrix matrix)
+        private static float[] Quantize(Matrix matrix)
         {
             float[] result = new float[9];
             for (int r = 0; r < 3; r++)
@@ -266,7 +189,7 @@ namespace msovideo_srgb
 
         private static readonly double[] RangeLimits = { 0.125, 0.25, 0.5, 1, 2, 4 };
 
-        public static double QuantizeCoefficient(double value)
+        private static double QuantizeCoefficient(double value)
         {
             double magnitude = Math.Abs(value);
             for (int i = 0; i < RangeLimits.Length; i++)
@@ -286,31 +209,28 @@ namespace msovideo_srgb
         #region Encoded-domain fit
 
         /// <summary>
-        /// When the CSC sees gamma-encoded values, a linear-light matrix is only exact on the
-        /// grey axis. This fits the off-diagonal coefficients (rows keep their sum, so greys
-        /// stay exact) to minimise the colour error over an RGB grid, given that the vcgt
-        /// afterwards realises the target tone curve per channel.
+        /// The CSC runs on gamma-encoded values: with diag(k), k=0.5 was matched visually to code
+        /// value 128, not to the linear-light prediction of 188. A linear-light matrix is therefore
+        /// only exact on the grey axis. This fits the off-diagonal coefficients (rows keep their
+        /// sum, so greys stay exact) to minimize the color error over an RGB grid, given that the
+        /// vcgt afterwards realizes the target tone curve per channel.
         /// </summary>
-        public static Matrix FitForEncodedInput(Matrix linear, Calibration calibration)
+        private static Matrix FitForEncodedInput(Matrix linear, Calibration calibration)
         {
             Matrix toXYZ = Colorimetry.RGBToXYZ(calibration.NativeColorSpace);
             Func<double, double>[] eotf = new Func<double, double>[3];
             for (int i = 0; i < 3; i++)
             {
-                ToneCurve curve = calibration.FinalGamma != null ? new ScaledToneCurve(calibration.FinalGamma[i]) : (ToneCurve)new SrgbEOTF();
-                eotf[i] = Tabulate(curve);
+                eotf[i] = Tabulate(new ScaledToneCurve(calibration.FinalGamma[i]));
             }
 
             var fit = new EncodedFit(linear, toXYZ, eotf);
             double[] start = fit.OffDiagonals(linear);
-            double costBefore = fit.Cost(start, out double maxBefore);
-            double[] best = NelderMead(x => fit.Cost(x, out _), start, 0.02, 3000);
-            double costAfter = fit.Cost(best, out double maxAfter);
+            double[] best = NelderMead(fit.Cost, start, 0.02, 3000);
 
-            Matrix result = fit.Build(best);
-            Logger.Info($"Intel encoded-domain fit: rms dE {Math.Sqrt(costBefore):0.00} -> {Math.Sqrt(costAfter):0.00}, " +
-                $"max dE {maxBefore:0.00} -> {maxAfter:0.00}; m={Logger.Format(result)}");
-            return costAfter < costBefore ? result : linear;
+            double before = fit.Cost(start), after = fit.Cost(best);
+            Logger.Info($"Intel encoded-domain fit: rms dE {Math.Sqrt(before):0.00} -> {Math.Sqrt(after):0.00}");
+            return after < before ? fit.Build(best) : linear;
         }
 
         private static Func<double, double> Tabulate(ToneCurve curve)
@@ -386,11 +306,10 @@ namespace msovideo_srgb
                 return Matrix.FromValues(m);
             }
 
-            public double Cost(double[] x, out double max)
+            public double Cost(double[] x)
             {
                 double[,] m = ToArray(Build(x));
                 double sum = 0;
-                max = 0;
                 double[] native = new double[3];
                 for (int k = 0; k < _samples.Count; k++)
                 {
@@ -400,9 +319,7 @@ namespace msovideo_srgb
                     double[] lab = Lab(native);
                     double[] reference = _reference[k];
                     double dl = lab[0] - reference[0], da = lab[1] - reference[1], db = lab[2] - reference[2];
-                    double e2 = dl * dl + da * da + db * db;
-                    sum += e2;
-                    if (e2 > max * max) max = Math.Sqrt(e2);
+                    sum += dl * dl + da * da + db * db;
                 }
                 return sum / _samples.Count;
             }
@@ -498,26 +415,57 @@ namespace msovideo_srgb
 
         #region Escape helpers
 
-        private static byte[] ReadCsc(uint hAdapter, uint displayId, out int status)
+        private static bool TryReadCsc(Display display, out byte[] csc)
         {
-            byte[] csc = new byte[CscPayloadSize];
-            BitConverter.GetBytes(CscGet).CopyTo(csc, 0);
-            BitConverter.GetBytes((int)displayId).CopyTo(csc, 4);
-            BitConverter.GetBytes(CscHueAndSaturation).CopyTo(csc, 8);
-            status = RawEscape(hAdapter, ComEscGetSetCscCoefficients, csc);
-            return csc;
+            csc = new byte[CscPayloadSize];
+            uint hAdapter = OpenAdapter(display);
+            if (hAdapter == 0)
+            {
+                Logger.Info($"Intel {display.SourceDeviceName}: cannot open adapter");
+                return false;
+            }
+
+            try
+            {
+                BitConverter.GetBytes(CscGet).CopyTo(csc, 0);
+                BitConverter.GetBytes((int)display.TargetId).CopyTo(csc, 4);
+                BitConverter.GetBytes(CscHueAndSaturation).CopyTo(csc, 8);
+                int status = RawEscape(hAdapter, ComEscGetSetCscCoefficients, csc);
+                if (status != 0) Logger.Info($"Intel CSC read {display.SourceDeviceName} status=0x{status:X8}");
+                return status == 0;
+            }
+            finally
+            {
+                CloseAdapter(hAdapter);
+            }
         }
 
-        private static int SetCsc(uint hAdapter, uint displayId, float[] coefficients, uint mode)
+        private static void WriteCsc(Display display, float[] coefficients, uint mode)
         {
-            byte[] csc = new byte[CscPayloadSize];
-            BitConverter.GetBytes(CscSet).CopyTo(csc, 0);
-            BitConverter.GetBytes((int)displayId).CopyTo(csc, 4);
-            BitConverter.GetBytes(CscHueAndSaturation).CopyTo(csc, 8);
-            for (int i = 0; i < 9; i++)
-                BitConverter.GetBytes(coefficients[i]).CopyTo(csc, 14 + i * 4);
-            BitConverter.GetBytes(mode).CopyTo(csc, 50);
-            return RawEscape(hAdapter, ComEscGetSetCscCoefficients, csc);
+            uint hAdapter = OpenAdapter(display);
+            if (hAdapter == 0)
+                throw new ExternalAPIException("Cannot open the Intel display adapter.");
+
+            try
+            {
+                byte[] csc = new byte[CscPayloadSize];
+                BitConverter.GetBytes(CscSet).CopyTo(csc, 0);
+                BitConverter.GetBytes((int)display.TargetId).CopyTo(csc, 4);
+                BitConverter.GetBytes(CscHueAndSaturation).CopyTo(csc, 8);
+                for (int i = 0; i < 9; i++)
+                    BitConverter.GetBytes(coefficients[i]).CopyTo(csc, 14 + i * 4);
+                BitConverter.GetBytes(mode).CopyTo(csc, 50);
+
+                int status = RawEscape(hAdapter, ComEscGetSetCscCoefficients, csc);
+                Logger.Info($"Intel CSC write {display.SourceDeviceName} target={display.TargetId} mode={mode} status=0x{status:X8} " +
+                    $"m={Logger.Format(coefficients)}");
+                if (status != 0)
+                    throw new ExternalAPIException($"Intel CSC escape failed with status 0x{status:X8}");
+            }
+            finally
+            {
+                CloseAdapter(hAdapter);
+            }
         }
 
         /// <summary>

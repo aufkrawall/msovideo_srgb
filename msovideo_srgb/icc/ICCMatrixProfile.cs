@@ -77,7 +77,7 @@ namespace msovideo_srgb
         /// <summary>
         /// Raw panel response (profile vcgt NOT loaded) for drive value d in [0, 1], in the
         /// profile's linear units (1 = the channel at the profile's calibrated white). The
-        /// profile only characterises drives up to vcgt(1); above that the response is
+        /// profile only characterizes drives up to vcgt(1); above that the response is
         /// continued with the power law that matches it just below vcgt(1).
         /// </summary>
         public double RawSample(int i, double d)

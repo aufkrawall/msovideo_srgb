@@ -4,7 +4,7 @@ namespace msovideo_srgb
 {
     /// <summary>
     /// Global SDR calibration for Intel Gen9/Gen9.5 GPUs.
-    /// The colour-space conversion is applied via a direct D3DKMTEscape CSC call;
+    /// The color-space conversion is applied via a direct D3DKMTEscape CSC call;
     /// whitepoint, luminance limit and tone curve are applied through the generated
     /// profile's vcgt tag (loaded by Windows into the post-CSC gamma LUT).
     /// No admin rights required.
@@ -17,7 +17,7 @@ namespace msovideo_srgb
 
         public override string Name => "Intel";
 
-        public override bool CanClamp => !Display.HdrActive && !Display.AcmActive;
+        public override bool CanClamp => !Display.HdrActive && !Display.AcmActive && Display.IsSourceUnique;
         public override bool CanClampSDR => true;
 
         public override bool IsCalibrationActiveSDR => IntelDisplayColorManager.IsCalibrationActive(Display);
@@ -46,6 +46,12 @@ namespace msovideo_srgb
                 else if (Display.AcmActive)
                 {
                     warnings.Add("ACM is active - cannot clamp");
+                }
+
+                // Profiles are assigned per desktop source, so duplicated displays would share one vcgt.
+                if (!Display.IsSourceUnique)
+                {
+                    warnings.Add("Duplicate desktop mode – cannot clamp");
                 }
 
                 return warnings;

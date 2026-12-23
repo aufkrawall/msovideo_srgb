@@ -130,7 +130,7 @@ namespace msovideo_srgb
 
         /// <summary>
         /// Per-channel video card gamma table for hardware whose only LUT sits after the
-        /// colour-space matrix (Intel Gen9 via WCS). It is the same transfer as the MHC2
+        /// color-space matrix (Intel Gen9 via WCS). It is the same transfer as the MHC2
         /// regamma LUT: DeGamma (target tone curve incl. whitepoint gain and black handling)
         /// followed by ReGamma (inverse of the measured panel response, which already
         /// contains the input profile's own vcgt). Without a tone-curve change it reduces
@@ -217,7 +217,7 @@ namespace msovideo_srgb
             {
                 ToneCurve[] curves = MakeVcgtCurves(calibration);
                 profileGenerator.AddTag("vcgt", ICCProfileGenerator.MakeVcgtTag(curves, reportSettings.CurvesResolution));
-                Logger.Info($"Profile {profileName}: vcgt written ({reportSettings.CurvesResolution} entries) {Logger.Format(curves)}");
+                Logger.Info($"Generated vcgt ({reportSettings.CurvesResolution} entries): {Logger.Format(curves)}");
             }
 
             if (reportSettings.IncludeMHC2)

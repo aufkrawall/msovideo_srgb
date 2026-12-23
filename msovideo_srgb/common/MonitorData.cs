@@ -39,7 +39,7 @@ namespace msovideo_srgb
             ICCProfileNameSDR = DisplayColorProfileManager.GetManagedProfileName(Display, false);
 
             Logger.Info($"Display {number}: {display.SourceDeviceName} '{display.FriendlyDeviceName}' target={display.TargetId} " +
-                $"HDR={display.HdrActive} ACM={display.AcmActive} adapter={display.SourceAdapterName} " +
+                $"HDR={display.HdrActive} ACM={display.AcmActive} duplicated={!display.IsSourceUnique} adapter={Logger.AdapterId(display.SourceAdapterName)} " +
                 $"applicators=[{string.Join(", ", Applicators.Select(a => a.Name))}]");
 
             Exceptions = new List<Exception>();
@@ -87,9 +87,11 @@ namespace msovideo_srgb
             {
                 ActionScheduler.Add(Path, ActiveApplicator.UnapplyHDR, HandleClampException);
             }
+            // A required profile is part of the calibration, so its errors are not optional either.
+            Action<Exception> handleProfileException = ActiveApplicator.ProfileOptional ? (Action<Exception>)HandleNonCriticalException : HandleClampException;
             if (!ActiveApplicator.HandleProfile)
             {
-                ActionScheduler.Add(Path, () => DisplayColorProfileManager.UnapplyProfile(Display, ICCProfileNameSDR, hdr: false, force: ActiveApplicator.ProfileIncludeVcgt), HandleNonCriticalException);
+                ActionScheduler.Add(Path, () => DisplayColorProfileManager.UnapplyProfile(Display, ICCProfileNameSDR, hdr: false, force: ActiveApplicator.ProfileIncludeVcgt), handleProfileException);
             }
 
             if (!doClamp || !CanClamp) return;
@@ -140,6 +142,7 @@ namespace msovideo_srgb
                 else if (UseIcc)
                 {
                     var profile = ICCMatrixProfile.FromFile(ProfilePath);
+                    Logger.Info($"Input profile '{System.IO.Path.GetFileName(ProfilePath)}': vcgt={(profile.vcgt == null ? "none" : Logger.Format(profile.vcgt))}");
 
                     Matrix rgbGains = Matrix.One3x1();
                     if (!TargetWhitePoint.Equals(Colorimetry.NativeWhite))
@@ -198,13 +201,12 @@ namespace msovideo_srgb
                 if (calibration != null)
                 {
                     Logger.Info($"Clamp SDR {Display.SourceDeviceName} via {ActiveApplicator.Name}: " +
-                        $"source={(UseIcc ? "ICC " + ProfilePath : "EDID")} target={Target} white={TargetWhite} " +
+                        $"source={(UseIcc ? "ICC" : "EDID")} target={Target} white={TargetWhite} " +
                         $"calibrateGamma={CalibrateGamma} gamma={SelectedGamma} custom={CustomGamma}/{CustomPercentage}% useVcgt={UseVcgt} " +
                         $"limitLum={LimitLuminance}/{MaxLuminance} includeVcgt={reportSettings.IncludeVcgt} optimize={reportSettings.OptimizeMatrix} " +
                         $"resolution={reportSettings.CurvesResolution}");
                     Logger.Info($"  MatrixRGBToRGB={Logger.Format(calibration.MatrixRGBToRGB)} RGBGains={Logger.Format(calibration.RGBGains)} " +
-                        $"TargetWhite={Logger.Format(calibration.TargetWhite)} DeGamma={(calibration.DeGamma != null)} " +
-                        $"inputVcgt={(calibration.Vcgt == null ? "none" : Logger.Format(calibration.Vcgt))}");
+                        $"TargetWhite={Logger.Format(calibration.TargetWhite)} DeGamma={calibration.DeGamma != null}");
                     Logger.Info($"  FinalGamma {Logger.Format(calibration.FinalGamma)}");
 
                     ActionScheduler.Add(Path, () => ActiveApplicator.ApplySDR(calibration, reportSettings), HandleClampException);
@@ -215,7 +217,7 @@ namespace msovideo_srgb
                         {
                             ColorProfileFactory.CreateProfile(ICCProfileNameSDR, calibration, reportSettings);
                             DisplayColorProfileManager.ApplyProfile(Display, ICCProfileNameSDR, hdr: false, force: false);
-                        }, HandleNonCriticalException);
+                        }, handleProfileException);
                     }
                 }
             }

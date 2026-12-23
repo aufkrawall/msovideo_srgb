@@ -22,9 +22,13 @@ namespace msovideo_srgb
 
     public class ColorProfileOperationException : Exception
     {
+        public int ErrorCode { get; }
+
         public ColorProfileOperationException(string operation, string profilePath, int errorCode) 
             : base($"{operation} failed for '{profilePath}' with error {errorCode}: {new Win32Exception(errorCode).Message}")
-        { }
+        {
+            ErrorCode = errorCode;
+        }
 
         public ColorProfileOperationException(string message, Exception inner) : base(message, inner)
         { }
