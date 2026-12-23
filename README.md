@@ -1,4 +1,4 @@
-## [Download latest release](https://github.com/aufkrawall/msovideo_srgb/releases/latest/)
+## [Download releases](https://github.com/aufkrawall/msovideo_srgb/releases)
 
 > This is a fork of [guzenco/msovideo_srgb](https://github.com/guzenco/msovideo_srgb) that adds calibration support for legacy Intel GPUs (Gen9/Gen9.5). If you don't need that, use the original. Please report problems with this fork [here](https://github.com/aufkrawall/msovideo_srgb/issues), not upstream.
 
